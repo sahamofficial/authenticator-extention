@@ -1,6 +1,6 @@
 # OTP Vault: Privacy Policy
 
-_Last updated: 3 December 2026_
+_Last updated: 4 December 2026_
 
 OTP Vault is a browser extension that generates two-factor authentication (2FA) codes. This policy
 explains what data it handles. In short: **all of your data stays on your device, encrypted, and is never
@@ -45,4 +45,7 @@ Use **Settings → Erase all data**, or remove the extension. Both permanently d
 
 ## Contact
 
-Questions about this policy: <!-- TODO: add a support email or website before publishing -->
+Questions about this policy or the extension:
+
+- Email: [saham.dev@yahoo.com](mailto:saham.dev@yahoo.com)
+- Website: [sahamali.dev](https://sahamali.dev)

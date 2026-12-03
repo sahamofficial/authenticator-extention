@@ -1,0 +1,8 @@
+otpauth://totp/Acme%20Cloud%3Aalex%40acme.example?secret=3CV4LNTB472WAYKG6ZBKWE6IVOQ27MF6&issuer=Acme%20Cloud
+otpauth://totp/Northwind%20Mail%3Aalex.morgan%40northwind.example?secret=G34B4FCLYDP4RXK57UOUZ7LSHLQ2IGJF&issuer=Northwind%20Mail
+otpauth://totp/Contoso%20Bank%3Aalex.morgan?secret=H7ZVHQLBVL5OT22IVS2HN6B5WMXXMREV&issuer=Contoso%20Bank
+otpauth://totp/Pixel%20Forge%3Aalex%40pixelforge.example?secret=W6HK45PY6RZZQQTLPIZOQPFJ4QYWVHTW&issuer=Pixel%20Forge
+otpauth://totp/Bluebird%20Social%3A%40alexmorgan?secret=YEIQKSB2R5YHKBYB2UI6R7BWIV35SLLN&issuer=Bluebird%20Social
+otpauth://totp/Lumen%20Hosting%3Aadmin%40lumen.example?secret=HIIYLOPT2ACLUXWJMCCN5NGWHILLCT6O&issuer=Lumen%20Hosting
+otpauth://totp/Orbit%20CRM%3Aalex%40company.example?secret=ZH6Z6C4OI6PIQDPDDPUTULHRHMEJAITC&issuer=Orbit%20CRM
+otpauth://totp/Harbor%20VPN%3Aalex.morgan?secret=R5AJSHMRP7I4BDLRG3Z4RK5GGBNKJW2F&issuer=Harbor%20VPN

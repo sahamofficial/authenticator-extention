@@ -7,7 +7,7 @@
       `popup.html`, `popup.js` and the docs.
 - [ ] Don't put "Google" or "Google Authenticator" in the name or icon (trademark policy). Saying
       "imports from Google Authenticator" in the description is fine.
-- [ ] Add a support email to `PRIVACY.md` and host it at a public URL (e.g. a GitHub Pages site or a gist).
+- [x] Support contact added to `PRIVACY.md`; hosted at https://github.com/sahamofficial/authenticator-extention/blob/main/PRIVACY.md
 - [ ] Register a developer account at <https://chrome.google.com/webstore/devconsole> (one-time US$5 fee,
       2-step verification required) and verify your contact email.
 
