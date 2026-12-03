@@ -26,7 +26,7 @@
   apply();
   media.addEventListener('change', apply); // OS theme changed while following the system
   window.addEventListener('storage', (e) => {
-    if (e.key === 'theme') apply(); // changed in another open OTP Vault page
+    if (e.key === 'theme') apply(); // changed in another open Keyfort page
   });
   window.otpTheme = { apply, set, preference };
 })();

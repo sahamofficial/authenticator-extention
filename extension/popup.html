@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OTP Vault</title>
+  <title>Keyfort</title>
   <link rel="stylesheet" href="popup.css">
   <script src="theme.js"></script>
   <script src="vendor/jsQR.js"></script>
@@ -16,7 +16,7 @@
   <section id="view-setup" class="view" hidden>
     <div class="hero">
       <img src="icons/icon128.png" alt="" width="64" height="64">
-      <h1>Welcome to OTP Vault</h1>
+      <h1>Welcome to Keyfort</h1>
       <p>Your two-factor codes are encrypted with a password that never leaves this device.</p>
     </div>
     <form id="setup-form" class="stack" novalidate>
@@ -36,7 +36,7 @@
   <section id="view-unlock" class="view" hidden>
     <div class="hero">
       <img src="icons/icon128.png" alt="" width="64" height="64">
-      <h1>OTP Vault is locked</h1>
+      <h1>Keyfort is locked</h1>
       <p>Enter your password to see your codes.</p>
     </div>
     <form id="unlock-form" class="stack" novalidate>
@@ -52,7 +52,7 @@
   <!-- Code list -->
   <section id="view-main" class="view" hidden>
     <header class="topbar">
-      <h1>OTP Vault</h1>
+      <h1>Keyfort</h1>
       <div class="actions">
         <button class="icon-btn" id="btn-add" title="Add account" aria-label="Add account">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -256,7 +256,7 @@
 
     <div class="card stack">
       <h2>Backup &amp; restore</h2>
-      <p class="hint">Encrypted backups can be restored into OTP Vault on any computer.</p>
+      <p class="hint">Encrypted backups can be restored into Keyfort on any computer.</p>
       <button type="button" class="btn" id="backup-export">Export encrypted backup</button>
       <button type="button" class="btn" id="backup-import">Restore from a backup file</button>
       <button type="button" class="btn subtle" id="export-plain">Export as plain text (not encrypted)</button>

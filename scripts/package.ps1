@@ -1,4 +1,4 @@
-# Builds dist/otp-vault-<version>.zip with manifest.json at the zip root (what the Web Store expects).
+# Builds dist/keyfort-<version>.zip with manifest.json at the zip root (what the Web Store expects).
 # Usage:  pwsh scripts/package.ps1    (or: npm run package)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -7,7 +7,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 $src = Join-Path $root 'extension'
 $dist = Join-Path $root 'dist'
 $manifest = Get-Content (Join-Path $src 'manifest.json') -Raw | ConvertFrom-Json
-$zip = Join-Path $dist "otp-vault-$($manifest.version).zip"
+$zip = Join-Path $dist "keyfort-$($manifest.version).zip"
 
 New-Item -ItemType Directory -Force $dist | Out-Null
 if (Test-Path $zip) { Remove-Item $zip -Confirm:$false }

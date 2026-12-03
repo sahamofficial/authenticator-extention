@@ -5,6 +5,7 @@ import * as c from './crypto.js';
 const local = chrome.storage.local;
 const session = chrome.storage.session;
 const ALARM = 'autolock';
+// Kept from the extension's original name so older backups still restore.
 export const BACKUP_FORMAT = 'otp-vault-backup';
 
 const DEFAULT_SETTINGS = { autoLockMinutes: 15 };
@@ -112,7 +113,7 @@ export async function createBackup(password, accounts) {
 }
 
 export async function readBackup(password, backup) {
-  if (!backup || backup.format !== BACKUP_FORMAT) throw new Error('This file is not an OTP Vault backup');
+  if (!backup || backup.format !== BACKUP_FORMAT) throw new Error('This file is not a Keyfort backup');
   const { value } = await c.openWithPassword(password, backup.envelope);
   return value.accounts || [];
 }

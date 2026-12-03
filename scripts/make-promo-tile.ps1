@@ -25,7 +25,7 @@ $cream = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(
 $soft = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 200, 214, 238))
 $title = New-Object System.Drawing.Font 'Segoe UI Semibold', 30, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
 $body = New-Object System.Drawing.Font 'Segoe UI', 16, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
-$g.DrawString('OTP Vault', $title, $cream, 168, 92)
+$g.DrawString('Keyfort', $title, $cream, 168, 92)
 $g.DrawString("Encrypted 2FA codes`nright in your browser", $body, $soft, 170, 136)
 
 $g.Dispose()

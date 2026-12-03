@@ -1,9 +1,9 @@
 {
-  "name": "otp-vault-extension",
+  "name": "keyfort-extension",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "OTP Vault - encrypted 2FA authenticator Chrome extension",
+  "description": "Keyfort - encrypted 2FA authenticator Chrome extension",
   "scripts": {
     "test": "node --test tests/*.test.js",
     "test:e2e": "node tests/e2e/smoke.mjs",

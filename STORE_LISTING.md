@@ -2,9 +2,7 @@
 
 ## 1. Before you start
 
-- [ ] **Pick the final name.** Search the Web Store for "OTP Vault" first. If it's taken, change `name`,
-      `short_name` and `default_title` in `extension/manifest.json`, plus the visible "OTP Vault" text in
-      `popup.html`, `popup.js` and the docs.
+- [x] **Name: Keyfort.** Search the Web Store for "Keyfort" once to make sure no other extension uses it.
 - [ ] Don't put "Google" or "Google Authenticator" in the name or icon (trademark policy). Saying
       "imports from Google Authenticator" in the description is fine.
 - [x] Support contact added to `PRIVACY.md`; hosted at https://github.com/sahamofficial/authenticator-extention/blob/main/PRIVACY.md
@@ -15,7 +13,7 @@
 
 ```sh
 npm test && npm run test:e2e
-npm run package          # → dist/otp-vault-1.0.0.zip
+npm run package          # → dist/keyfort-1.0.0.zip
 ```
 
 Load `extension/` unpacked and try every flow once by hand: create vault, scan a QR on a real 2FA setup
@@ -24,7 +22,7 @@ restore, auto-lock (set 1 minute).
 
 ## 3. Store listing tab
 
-**Name:** OTP Vault - 2FA Authenticator
+**Name:** Keyfort - 2FA Authenticator
 
 **Summary (from manifest, ≤132 chars):**
 Encrypted two-factor (TOTP) code manager. Scan QR codes, import Google Authenticator exports. Works fully offline.
@@ -34,7 +32,7 @@ Encrypted two-factor (TOTP) code manager. Scan QR codes, import Google Authentic
 **Description:**
 
 ```
-OTP Vault keeps your two-factor authentication codes one click away, right in your browser, and keeps
+Keyfort keeps your two-factor authentication codes one click away, right in your browser, and keeps
 them encrypted on your device.
 
 ADD ACCOUNTS IN SECONDS

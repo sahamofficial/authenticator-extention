@@ -292,7 +292,7 @@ async function confirmErase() {
   const answer = await ask({
     title: 'Erase all data?',
     message:
-      'This permanently deletes every account saved in OTP Vault. You could lose access to sites that use these codes.\n\nType ERASE to confirm.',
+      'This permanently deletes every account saved in Keyfort. You could lose access to sites that use these codes.\n\nType ERASE to confirm.',
     inputs: [{ type: 'text', placeholder: 'ERASE' }],
     okLabel: 'Erase everything',
     danger: true,
@@ -1012,7 +1012,7 @@ $('backup-export').addEventListener('click', async (e) => {
   if (!answer) return;
   await busy(button, 'Encrypting…', async () => {
     const backup = await vault.createBackup(answer[0], state.accounts);
-    download(`otp-vault-backup-${today()}.json`, JSON.stringify(backup, null, 2), 'application/json');
+    download(`keyfort-backup-${today()}.json`, JSON.stringify(backup, null, 2), 'application/json');
   });
   toast('Backup exported');
 });
@@ -1060,7 +1060,7 @@ $('backup-input').addEventListener('change', async (e) => {
     } else if (/otpauth(-migration)?:\/\//i.test(text)) {
       await finishImport(await addParsed(parseLinks(text)));
     } else {
-      throw new Error('This file is not an OTP Vault backup or a list of otpauth:// links');
+      throw new Error('This file is not a Keyfort backup or a list of otpauth:// links');
     }
   } catch (err) {
     toast(err.message, 4000);
@@ -1077,7 +1077,7 @@ $('export-plain').addEventListener('click', async () => {
     danger: true,
   });
   if (!ok) return;
-  download(`otp-vault-export-${today()}.txt`, `${state.accounts.map(buildOtpauthUri).join('\n')}\n`, 'text/plain');
+  download(`keyfort-export-${today()}.txt`, `${state.accounts.map(buildOtpauthUri).join('\n')}\n`, 'text/plain');
 });
 
 $('reset-vault').addEventListener('click', confirmErase);
@@ -1123,7 +1123,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
 async function init() {
   if (isFull) document.body.classList.add('full');
   applyLayout((await vault.getSettings()).layout);
-  $('version').textContent = `OTP Vault ${chrome.runtime.getManifest().version}`;
+  $('version').textContent = `Keyfort ${chrome.runtime.getManifest().version}`;
   if (!(await vault.hasVault())) return show('setup');
   const key = await vault.getUnlockedKey();
   if (!key) return show('unlock');

@@ -1,4 +1,4 @@
-# OTP Vault: 2FA Authenticator for Chrome
+# Keyfort: 2FA Authenticator for Chrome
 
 A Manifest V3 Chrome extension that stores two-factor (TOTP/HOTP) secrets encrypted on the device and
 shows the current codes in the toolbar popup. It works with any site that supports authenticator apps
@@ -19,7 +19,7 @@ No build step, no frameworks, no network access: plain ES modules plus one vendo
 - Encrypted vault: PBKDF2-SHA256 (600,000 iterations) → AES-256-GCM
 - Auto-lock after 1–60 minutes of inactivity, or when the browser closes
 - Encrypted backup/restore, plain-text `otpauth://` export, change password, erase all
-- Light/dark theme, keyboard shortcut (Alt+Shift+O by default)
+- Light/dark theme, keyboard shortcut (Alt+Shift+K by default)
 
 ## Project layout
 
@@ -77,7 +77,7 @@ See [STORE_LISTING.md](STORE_LISTING.md) for the step-by-step checklist and past
 [PRIVACY.md](PRIVACY.md) for the privacy policy you need to host at a public URL.
 
 ```sh
-npm run package     # → dist/otp-vault-<version>.zip  (bump "version" in manifest.json for each upload)
+npm run package     # → dist/keyfort-<version>.zip  (bump "version" in manifest.json for each upload)
 ```
 
 ## Licenses

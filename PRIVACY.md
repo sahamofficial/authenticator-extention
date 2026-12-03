@@ -1,8 +1,8 @@
-# OTP Vault: Privacy Policy
+# Keyfort: Privacy Policy
 
 _Last updated: 4 December 2026_
 
-OTP Vault is a browser extension that generates two-factor authentication (2FA) codes. This policy
+Keyfort is a browser extension that generates two-factor authentication (2FA) codes. This policy
 explains what data it handles. In short: **all of your data stays on your device, encrypted, and is never
 sent to us or anyone else.**
 
