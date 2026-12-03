@@ -13,6 +13,12 @@ const RING_CIRC = 2 * Math.PI * 10;
 const ICONS = {
   edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  up: '<path d="m18 15-6-6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
 };
 const RING_SVG =
   '<svg viewBox="0 0 26 26" aria-hidden="true"><circle class="track" cx="13" cy="13" r="10"/>' +
@@ -27,6 +33,8 @@ const state = {
   tickTimer: null,
   ticking: false,
   scanner: null,
+  layout: 'list',
+  dragging: null,
   pendingRoute: location.hash.slice(1),
 };
 
@@ -90,10 +98,13 @@ function formatCode(code) {
   return code;
 }
 
+// Muted avatar colours that sit well with the navy/cream theme (all readable with white letters).
+const AVATAR_COLORS = ['#3d4275', '#5b5f97', '#8a6a12', '#b4532a', '#2f7a68', '#6d4c8a', '#2f6690', '#a2394a', '#4f6b3a', '#9a5b13'];
+
 function colorFor(text) {
   let h = 0;
   for (const ch of text.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
-  return `hsl(${h % 360} 55% 45%)`;
+  return AVATAR_COLORS[h % AVATAR_COLORS.length];
 }
 
 function download(filename, text, type) {
@@ -196,7 +207,14 @@ for (const b of document.querySelectorAll('[data-back]')) {
   b.addEventListener('click', () => show(b.dataset.back));
 }
 
-function onUnlocked() {
+async function onUnlocked() {
+  // Older versions always showed accounts A–Z; keep that order the first time custom ordering exists.
+  const settings = await vault.getSettings();
+  if (!settings.manualOrder) {
+    state.accounts = sortedAccounts();
+    if (state.accounts.length) await persist();
+    await vault.saveSettings({ manualOrder: true });
+  }
   renderList();
   startTicking();
   const route = state.pendingRoute;
@@ -225,8 +243,12 @@ async function lockNow() {
   lockUi();
 }
 
-async function persist() {
-  await vault.saveAccounts(state.key, state.accounts);
+// Saves run one after another, so a quick burst of moves can't land out of order.
+let saveChain = Promise.resolve();
+function persist() {
+  const run = saveChain.then(() => vault.saveAccounts(state.key, state.accounts));
+  saveChain = run.catch(() => {});
+  return run;
 }
 
 // ---------- setup / unlock ----------
@@ -243,7 +265,7 @@ $('setup-form').addEventListener('submit', async (e) => {
   });
   $('setup-password').value = '';
   $('setup-confirm').value = '';
-  onUnlocked();
+  await onUnlocked();
 });
 
 $('unlock-form').addEventListener('submit', async (e) => {
@@ -263,7 +285,7 @@ $('unlock-form').addEventListener('submit', async (e) => {
   }
   input.value = '';
   setError('unlock-error', '');
-  onUnlocked();
+  await onUnlocked();
 });
 
 async function confirmErase() {
@@ -323,13 +345,14 @@ function buildRow(acc) {
   const row = { el: li, code, account: acc, value: null, counter: null, ring: null };
   if (acc.type === 'hotp') {
     const next = iconButton('refresh', 'Next code');
+    next.classList.add('timer');
     next.addEventListener('click', (ev) => {
       ev.stopPropagation();
       nextHotp(acc.id);
     });
     side.append(next);
   } else {
-    const ring = el('div', 'ring');
+    const ring = el('div', 'ring timer');
     ring.innerHTML = RING_SVG;
     const seconds = el('span');
     ring.append(seconds);
@@ -338,36 +361,75 @@ function buildRow(acc) {
     row.ringBar = ring.querySelector('.bar');
     row.ringText = seconds;
   }
-  const edit = iconButton('edit', 'Edit account');
+  const actions = el('div', 'row-actions');
+  const up = iconButton('up', 'Move up');
+  const down = iconButton('down', 'Move down');
+  const edit = iconButton('edit', 'Rename or edit');
+  up.classList.add('move-up');
+  down.classList.add('move-down');
   edit.classList.add('edit');
+  up.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    moveAccount(acc.id, -1, 'move-up');
+  });
+  down.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    moveAccount(acc.id, 1, 'move-down');
+  });
   edit.addEventListener('click', (ev) => {
     ev.stopPropagation();
     openEdit(acc.id);
   });
-  side.append(edit);
+  actions.append(up, down, edit);
+  side.append(actions);
+  row.up = up;
+  row.down = down;
 
+  li.dataset.id = acc.id;
+  li.draggable = true;
   li.append(avatar, info, side);
-  li.setAttribute('aria-label', `${name.title}. Press Enter to copy the code.`);
+  li.setAttribute('aria-label', `${name.title}. Press Enter to copy the code, Alt+Up or Alt+Down to move.`);
   li.addEventListener('click', () => copyCode(acc.id));
   li.addEventListener('keydown', (ev) => {
-    if (ev.target === li && (ev.key === 'Enter' || ev.key === ' ')) {
+    if (ev.target !== li) return;
+    if (ev.key === 'Enter' || ev.key === ' ') {
       ev.preventDefault();
       copyCode(acc.id);
+    } else if (ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+      ev.preventDefault();
+      moveAccount(acc.id, ev.key === 'ArrowUp' ? -1 : 1, null);
     }
   });
+  li.addEventListener('dragstart', (ev) => {
+    state.dragging = { id: acc.id, before: state.accounts.map((a) => a.id).join() };
+    ev.dataTransfer.effectAllowed = 'move';
+    ev.dataTransfer.setData('text/plain', acc.id);
+    requestAnimationFrame(() => li.classList.add('dragging'));
+  });
+  li.addEventListener('dragend', () => finishDrag());
   row.search = `${acc.issuer} ${acc.label}`.toLowerCase();
   return row;
 }
 
 function renderList() {
   const list = $('account-list');
+  // Keep already-computed codes so re-rendering (e.g. after a move) doesn't flash placeholders.
+  const previous = new Map([...state.rows].map(([id, r]) => [id, r]));
   list.replaceChildren();
   state.rows.clear();
-  for (const acc of sortedAccounts()) {
+  state.accounts.forEach((acc, i) => {
     const row = buildRow(acc);
+    const old = previous.get(acc.id);
+    if (old?.value && old.account.secret === acc.secret && old.account.counter === acc.counter) {
+      row.value = old.value;
+      row.counter = old.counter;
+      row.code.textContent = formatCode(old.value);
+    }
+    row.up.disabled = i === 0;
+    row.down.disabled = i === state.accounts.length - 1;
     list.append(row.el);
     state.rows.set(acc.id, row);
-  }
+  });
   applyFilter();
   tick();
 }
@@ -378,7 +440,12 @@ function visibleRows() {
 
 function applyFilter() {
   const q = $('search').value.trim().toLowerCase();
-  for (const row of state.rows.values()) row.el.hidden = Boolean(q) && !row.search.includes(q);
+  // Reordering a filtered list is confusing, so it's switched off while searching.
+  $('account-list').classList.toggle('filtering', Boolean(q));
+  for (const row of state.rows.values()) {
+    row.el.hidden = Boolean(q) && !row.search.includes(q);
+    row.el.draggable = !q;
+  }
   const hasAccounts = state.accounts.length > 0;
   $('empty').hidden = hasAccounts;
   $('search').parentElement.hidden = !hasAccounts;
@@ -453,6 +520,103 @@ async function nextHotp(id) {
   if (row) await updateRow(row, Date.now());
   copyCode(id);
 }
+
+// ---------- ordering ----------
+
+async function moveAccount(id, delta, refocusClass) {
+  if ($('search').value.trim()) return;
+  const i = state.accounts.findIndex((a) => a.id === id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= state.accounts.length) return;
+  [state.accounts[i], state.accounts[j]] = [state.accounts[j], state.accounts[i]];
+  renderList();
+  const row = state.rows.get(id);
+  const button = refocusClass && row.el.querySelector(`.${refocusClass}`);
+  (button && !button.disabled ? button : row.el).focus();
+  row.el.scrollIntoView({ block: 'nearest' });
+  await persist();
+}
+
+const list = $('account-list');
+list.addEventListener('dragover', (ev) => {
+  if (!state.dragging) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = 'move';
+  const dragged = state.rows.get(state.dragging.id)?.el;
+  const target = ev.target.closest('.account');
+  if (!dragged || !target || target === dragged) return;
+  const r = target.getBoundingClientRect();
+  const after = state.layout === 'grid' ? ev.clientX > r.left + r.width / 2 : ev.clientY > r.top + r.height / 2;
+  if (after ? target.nextElementSibling !== dragged : target.previousElementSibling !== dragged) {
+    target[after ? 'after' : 'before'](dragged);
+  }
+});
+list.addEventListener('drop', (ev) => {
+  if (!state.dragging) return;
+  ev.preventDefault();
+  state.dragging.dropped = true;
+});
+
+async function finishDrag() {
+  const drag = state.dragging;
+  state.dragging = null;
+  if (!drag) return;
+  // Esc or dropping outside the list: put the card back where it was.
+  if (!drag.dropped) return renderList();
+  const ids = [...list.children].map((li) => li.dataset.id);
+  if (ids.join() === drag.before) return renderList();
+  const byId = new Map(state.accounts.map((a) => [a.id, a]));
+  state.accounts = ids.map((id) => byId.get(id)).filter(Boolean);
+  renderList();
+  await persist();
+}
+
+$('sort-az').addEventListener('click', async () => {
+  if (state.accounts.length < 2) return toast('Nothing to sort yet');
+  state.accounts = sortedAccounts();
+  renderList();
+  await persist();
+  toast('Accounts sorted A–Z');
+});
+
+// ---------- layout ----------
+
+function applyLayout(layout) {
+  state.layout = layout === 'grid' ? 'grid' : 'list';
+  document.body.dataset.layout = state.layout;
+  const next = state.layout === 'grid' ? 'list' : 'grid';
+  const label = `Switch to ${next} view`;
+  const b = $('btn-layout');
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[next]}</svg>`;
+}
+
+$('btn-layout').addEventListener('click', async () => {
+  applyLayout(state.layout === 'grid' ? 'list' : 'grid');
+  await vault.saveSettings({ layout: state.layout });
+});
+
+$('btn-open-tab').addEventListener('click', () => openFullPage('codes'));
+
+// ---------- theme (applied by theme.js; these controls just change the preference) ----------
+
+function updateThemeControls() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const label = dark ? 'Switch to light mode' : 'Switch to dark mode';
+  const b = $('btn-theme');
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[dark ? 'sun' : 'moon']}</svg>`;
+  $('s-theme').value = window.otpTheme.preference();
+}
+
+$('btn-theme').addEventListener('click', () => {
+  window.otpTheme.set(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+});
+$('s-theme').addEventListener('change', () => window.otpTheme.set($('s-theme').value));
+window.addEventListener('themechange', updateThemeControls);
+updateThemeControls();
 
 $('search').addEventListener('input', applyFilter);
 $('search').addEventListener('keydown', (e) => {
@@ -958,6 +1122,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
 
 async function init() {
   if (isFull) document.body.classList.add('full');
+  applyLayout((await vault.getSettings()).layout);
   $('version').textContent = `OTP Vault ${chrome.runtime.getManifest().version}`;
   if (!(await vault.hasVault())) return show('setup');
   const key = await vault.getUnlockedKey();
@@ -970,7 +1135,7 @@ async function init() {
     return show('unlock');
   }
   await vault.touch();
-  onUnlocked();
+  await onUnlocked();
 }
 
 init().catch((err) => {

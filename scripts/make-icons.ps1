@@ -1,4 +1,4 @@
-# Generates the extension icons (indigo rounded tile with a white padlock + timer dial).
+# Generates the extension icons (navy rounded tile with a cream padlock + timer dial).
 # Usage:  pwsh scripts/make-icons.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -29,16 +29,16 @@ function Draw-Icon([int]$size, [float]$padding) {
     $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
         (New-Object System.Drawing.PointF $pad, $pad),
         (New-Object System.Drawing.PointF ($pad + $tile), ($pad + $tile)),
-        [System.Drawing.Color]::FromArgb(255, 99, 102, 241),
-        [System.Drawing.Color]::FromArgb(255, 67, 56, 202))
+        [System.Drawing.Color]::FromArgb(255, 61, 66, 117),
+        [System.Drawing.Color]::FromArgb(255, 31, 34, 64))
     $g.FillPath($brush, $bg)
 
-    $white = [System.Drawing.Color]::White
+    $cream = [System.Drawing.Color]::FromArgb(255, 238, 235, 218)  # cream #EEEBDA
     $u = $tile / 100.0
     $ox = $pad; $oy = $pad
 
     # Shackle
-    $pen = New-Object System.Drawing.Pen $white, (9 * $u)
+    $pen = New-Object System.Drawing.Pen $cream, (9 * $u)
     $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
     $g.DrawArc($pen, $ox + 32 * $u, $oy + 18 * $u, 36 * $u, 36 * $u, 180, 180)
     $g.DrawLine($pen, $ox + 32 * $u, $oy + 36 * $u, $ox + 32 * $u, $oy + 46 * $u)
@@ -46,11 +46,11 @@ function Draw-Icon([int]$size, [float]$padding) {
 
     # Body
     $body = New-RoundedPath ($ox + 20 * $u) ($oy + 42 * $u) (60 * $u) (42 * $u) (10 * $u)
-    $g.FillPath((New-Object System.Drawing.SolidBrush $white), $body)
+    $g.FillPath((New-Object System.Drawing.SolidBrush $cream), $body)
 
     # Timer dial cut into the body
-    $indigo = [System.Drawing.Color]::FromArgb(255, 79, 70, 229)
-    $dialPen = New-Object System.Drawing.Pen $indigo, (6 * $u)
+    $brand = [System.Drawing.Color]::FromArgb(255, 40, 43, 74)  # brand #282B4A
+    $dialPen = New-Object System.Drawing.Pen $brand, (6 * $u)
     $dialPen.StartCap = 'Round'; $dialPen.EndCap = 'Round'
     $g.DrawArc($dialPen, $ox + 38 * $u, $oy + 51 * $u, 24 * $u, 24 * $u, -90, 270)
     $g.DrawLine($dialPen, $ox + 50 * $u, $oy + 63 * $u, $ox + 50 * $u, $oy + 56 * $u)

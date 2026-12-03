@@ -197,15 +197,133 @@ try {
     await ev(`document.querySelector('#view-add [data-back]').click()`);
   });
 
-  await step('search filters and sorts', async () => {
-    const names = (await ev(rows)).map((r) => r.name.split(' · ')[0]);
-    if (JSON.stringify(names) !== JSON.stringify(['Amazon', 'Corp VPN', 'Dropbox', 'GitHub'])) throw new Error(JSON.stringify(names));
+  const order = async () => (await ev(rows)).map((r) => r.name.split(' · ')[0]);
+  const savedOrder = `import('./lib/vault.js').then(async v => (await v.loadAccounts(await v.getUnlockedKey())).map(a => a.issuer))`;
+  const expectOrder = async (expected, label) => {
+    const shown = await order();
+    if (JSON.stringify(shown) !== JSON.stringify(expected)) throw new Error(`${label} shown: ${JSON.stringify(shown)}`);
+    await new Promise((r) => setTimeout(r, 150)); // let the save finish
+    const saved = await ev(savedOrder);
+    if (JSON.stringify(saved) !== JSON.stringify(expected)) throw new Error(`${label} saved: ${JSON.stringify(saved)}`);
+  };
+  const card = (issuer) => `[...document.querySelectorAll('#account-list .account')].find(li => li.querySelector('.name').textContent.startsWith('${issuer}'))`;
+
+  await step('accounts keep the order they were added in', async () => {
+    await expectOrder(['Amazon', 'GitHub', 'Corp VPN', 'Dropbox'], 'insertion order');
+  });
+
+  await step('search filters and hides reorder controls', async () => {
     await ev(`{ const s = document.getElementById('search'); s.value = 'drop'; s.dispatchEvent(new Event('input')) }`);
     const shown = await ev(`[...document.querySelectorAll('#account-list .account')].filter(li => !li.hidden).length`);
     if (shown !== 1) throw new Error(`shown ${shown}`);
+    if (await ev(`getComputedStyle(${card('Dropbox')}.querySelector('.move-up')).display !== 'none'`)) throw new Error('move buttons visible while searching');
+    if (await ev(`${card('Dropbox')}.draggable`)) throw new Error('draggable while searching');
     await ev(`{ const s = document.getElementById('search'); s.value = ''; s.dispatchEvent(new Event('input')) }`);
+  });
+
+  await step('arrow buttons move accounts and are disabled at the ends', async () => {
+    if (!(await ev(`${card('Amazon')}.querySelector('.move-up').disabled`))) throw new Error('first move-up enabled');
+    if (!(await ev(`${card('Dropbox')}.querySelector('.move-down').disabled`))) throw new Error('last move-down enabled');
+    await ev(`${card('Amazon')}.querySelector('.move-down').click()`);
+    await expectOrder(['GitHub', 'Amazon', 'Corp VPN', 'Dropbox'], 'after move down');
+    await ev(`${card('Dropbox')}.querySelector('.move-up').click()`);
+    await expectOrder(['GitHub', 'Amazon', 'Dropbox', 'Corp VPN'], 'after move up');
+    await ev(`${card('Corp VPN')}.focus(); ${card('Corp VPN')}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', altKey: true, bubbles: true }))`);
+    await expectOrder(['GitHub', 'Amazon', 'Corp VPN', 'Dropbox'], 'after Alt+Up');
+  });
+
+  const drag = (from, to, { after = false, cancel = false } = {}) => `(() => {
+    const dt = new DataTransfer();
+    const src = ${card(from)}, dst = ${card(to)};
+    const r = dst.getBoundingClientRect();
+    const after = ${after}, cancel = ${cancel};
+    const y = after ? r.bottom - 2 : r.top + 2, x = after ? r.right - 2 : r.left + 2;
+    src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+    dst.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+    if (!cancel) dst.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    else dt.dropEffect = 'none';
+    src.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+  })()`;
+
+  await step('drag and drop reorders accounts', async () => {
+    await ev(drag('Dropbox', 'GitHub'));
+    await expectOrder(['Dropbox', 'GitHub', 'Amazon', 'Corp VPN'], 'after drag to top');
+    await ev(drag('Dropbox', 'Corp VPN', { after: true }));
+    await expectOrder(['GitHub', 'Amazon', 'Corp VPN', 'Dropbox'], 'after drag to bottom');
+  });
+
+  await step('cancelled drag puts the card back', async () => {
+    await ev(drag('Dropbox', 'GitHub', { cancel: true }));
+    await expectOrder(['GitHub', 'Amazon', 'Corp VPN', 'Dropbox'], 'after cancelled drag');
+  });
+
+  await step('sort A–Z from settings', async () => {
+    await ev(`document.getElementById('btn-settings').click()`);
+    await waitFor(visible('view-settings'), 'settings');
+    await ev(`document.getElementById('sort-az').click()`);
+    await ev(`document.querySelector('#view-settings [data-back]').click()`);
+    await expectOrder(['Amazon', 'Corp VPN', 'Dropbox', 'GitHub'], 'after sort');
+  });
+
+  await step('layout toggles between list and grid and is remembered', async () => {
+    await ev(`document.getElementById('btn-layout').click()`);
+    if ((await ev(`document.body.dataset.layout`)) !== 'grid') throw new Error('not grid');
+    if ((await ev(`getComputedStyle(document.querySelector('#view-main .topbar .actions')).opacity`)) !== '1') throw new Error('toolbar hidden');
+    if (await ev(`[...document.querySelectorAll('#account-list .code')].some(c => c.getClientRects().length > 1 || c.offsetHeight > 40)`)) throw new Error('code wraps in grid');
+    await new Promise((r) => setTimeout(r, 100));
+    if ((await ev(`chrome.storage.local.get('settings').then(r => r.settings.layout)`)) !== 'grid') throw new Error('layout not saved');
+    const cols = await ev(`getComputedStyle(document.getElementById('account-list')).gridTemplateColumns.split(' ').length`);
+    if (cols !== 2) throw new Error(`popup grid has ${cols} columns`);
+    await new Promise((r) => setTimeout(r, 700));
+    await shot('08-grid-popup');
+    // Full-tab view at desktop size
+    await ev(`document.body.classList.add('full')`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await new Promise((r) => setTimeout(r, 500));
+    const wide = await ev(`getComputedStyle(document.getElementById('account-list')).gridTemplateColumns.split(' ').length`);
+    if (wide < 3) throw new Error(`full-page grid has only ${wide} columns`);
+    await shot('09-grid-full');
+    await ev(`document.getElementById('btn-layout').click()`);
+    await new Promise((r) => setTimeout(r, 500));
+    await shot('10-list-full');
+    if ((await ev(`document.body.dataset.layout`)) !== 'list') throw new Error('not list');
+    await ev(`document.body.classList.remove('full')`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 600, deviceScaleFactor: 2, mobile: false });
+  });
+
+  await step('theme button and setting switch light/dark', async () => {
+    const theme = () => ev(`document.documentElement.dataset.theme`);
+    const bg = () => ev(`getComputedStyle(document.body).backgroundColor`);
+    const BG = { light: 'rgb(238, 235, 218)', dark: 'rgb(28, 30, 53)' };
+    if ((await ev(`document.documentElement.dataset.themePref`)) !== 'system') throw new Error('default is not system');
+    const start = await theme();
+    const other = start === 'dark' ? 'light' : 'dark';
+    await ev(`document.getElementById('btn-theme').click()`);
+    if ((await theme()) !== other || (await bg()) !== BG[other]) throw new Error(`toggle 1 -> ${await theme()} ${await bg()}`);
+    if ((await ev(`localStorage.getItem('theme')`)) !== other) throw new Error('preference not saved');
+    await shot(`11-theme-${other}`);
+    await ev(`document.getElementById('btn-theme').click()`);
+    if ((await theme()) !== start || (await bg()) !== BG[start]) throw new Error('toggle 2');
+    // Back to "Same as system", then the OS theme changes
+    await ev(`document.getElementById('btn-settings').click()`);
+    if ((await ev(`document.getElementById('s-theme').value`)) !== start) throw new Error('settings select out of sync');
+    await ev(`{ const s = document.getElementById('s-theme'); s.value = 'system'; s.dispatchEvent(new Event('change')) }`);
+    if ((await ev(`localStorage.getItem('theme')`)) !== null) throw new Error('system pref not cleared');
+    for (const scheme of ['dark', 'light']) {
+      await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
+      await waitFor(`document.documentElement.dataset.theme === '${scheme}'`, `follow system ${scheme}`, 3000);
+    }
+    await send('Emulation.setEmulatedMedia', { features: [] });
+    await ev(`document.querySelector('#view-settings [data-back]').click()`);
+  });
+
+  await step('screenshots', async () => {
     await new Promise((r) => setTimeout(r, 700));
     await shot('04-list');
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 300, y: 140 });
+    await new Promise((r) => setTimeout(r, 300));
+    await shot('04b-list-hover');
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 590 });
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
     await new Promise((r) => setTimeout(r, 600));
     await shot('04-list-light');

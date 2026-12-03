@@ -14,18 +14,18 @@ $g.InterpolationMode = 'HighQualityBicubic'
 
 $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
     (New-Object System.Drawing.Point 0, 0), (New-Object System.Drawing.Point $W, $H),
-    [System.Drawing.Color]::FromArgb(255, 30, 27, 75), [System.Drawing.Color]::FromArgb(255, 67, 56, 202))
+    [System.Drawing.Color]::FromArgb(255, 28, 30, 53), [System.Drawing.Color]::FromArgb(255, 61, 66, 117))
 $g.FillRectangle($bg, 0, 0, $W, $H)
 
 $icon = [System.Drawing.Image]::FromFile((Join-Path $root 'extension\icons\icon128.png'))
 $g.DrawImage($icon, 28, 76, 128, 128)
 $icon.Dispose()
 
-$white = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)
-$soft = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 199, 210, 254))
+$cream = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 238, 235, 218))
+$soft = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 201, 202, 222))
 $title = New-Object System.Drawing.Font 'Segoe UI Semibold', 30, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
 $body = New-Object System.Drawing.Font 'Segoe UI', 16, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
-$g.DrawString('OTP Vault', $title, $white, 168, 92)
+$g.DrawString('OTP Vault', $title, $cream, 168, 92)
 $g.DrawString("Encrypted 2FA codes`nright in your browser", $body, $soft, 170, 136)
 
 $g.Dispose()

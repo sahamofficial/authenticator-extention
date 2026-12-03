@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>OTP Vault</title>
   <link rel="stylesheet" href="popup.css">
+  <script src="theme.js"></script>
   <script src="vendor/jsQR.js"></script>
   <script type="module" src="popup.js"></script>
 </head>
@@ -56,6 +57,11 @@
         <button class="icon-btn" id="btn-add" title="Add account" aria-label="Add account">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
         </button>
+        <button class="icon-btn" id="btn-theme" title="Switch to dark mode" aria-label="Switch to dark mode"></button>
+        <button class="icon-btn" id="btn-layout" title="Switch to grid view" aria-label="Switch to grid view"></button>
+        <button class="icon-btn popup-only" id="btn-open-tab" title="Open in a tab" aria-label="Open in a tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+        </button>
         <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
         </button>
@@ -68,7 +74,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input type="search" id="search" placeholder="Search accounts" aria-label="Search accounts" autocomplete="off">
     </div>
-    <ul id="account-list" class="accounts" aria-label="Accounts"></ul>
+    <ul id="account-list" class="accounts" aria-label="Accounts. Drag cards or use Alt+Up and Alt+Down to reorder."></ul>
     <div id="empty" class="empty" hidden>
       <p><strong>No accounts yet</strong></p>
       <p class="hint">Scan the QR code a website shows when you turn on two-factor authentication, or import your Google Authenticator accounts.</p>
@@ -207,6 +213,23 @@
       </button>
       <h1>Settings</h1>
     </header>
+
+    <div class="card">
+      <h2>Appearance</h2>
+      <label>Theme
+        <select id="s-theme">
+          <option value="system">Same as system</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="card stack">
+      <h2>Accounts</h2>
+      <p class="hint">Drag cards to set your own order, or select a card and press Alt+↑ / Alt+↓.</p>
+      <button type="button" class="btn" id="sort-az">Sort all accounts A–Z</button>
+    </div>
 
     <div class="card">
       <h2>Auto-lock</h2>
