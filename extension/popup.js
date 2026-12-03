@@ -98,8 +98,8 @@ function formatCode(code) {
   return code;
 }
 
-// Muted avatar colours that sit well with the navy/cream theme (all readable with white letters).
-const AVATAR_COLORS = ['#3d4275', '#5b5f97', '#8a6a12', '#b4532a', '#2f7a68', '#6d4c8a', '#2f6690', '#a2394a', '#4f6b3a', '#9a5b13'];
+// Avatar colours that sit well with the royal blue/cream theme (all readable with white letters).
+const AVATAR_COLORS = ['#014baa', '#5a6fb0', '#8a6a12', '#b4532a', '#2f7a68', '#6d4c8a', '#0e7490', '#a2394a', '#4f6b3a', '#9a5b13'];
 
 function colorFor(text) {
   let h = 0;

@@ -1,45 +1,45 @@
-/* Theme: navy #282B4A + stone cream #EEEBDA */
+/* Theme: royal blue #014BAA + light cream #F8F3F0 */
 :root {
-  --brand: #282b4a;
-  --cream: #eeebda;
+  --brand: #014baa;
+  --cream: #f8f3f0;
   --bg: var(--cream);
-  --surface: #faf9f3;
-  --surface-2: #e4e0cb;
-  --text: var(--brand);
-  --muted: #5e6079;
-  --border: #d6d1b9;
+  --surface: #ffffff;
+  --surface-2: #efe8e3;
+  --text: #13213a;
+  --muted: #5d6475;
+  --border: #e6ddd7;
   --primary: var(--brand);
-  --primary-hover: #3a3e66;
+  --primary-hover: #013d8c;
   --primary-text: var(--cream);
-  --primary-soft: #dedacb;
+  --primary-soft: #e3ecf9;
   --accent: var(--brand);
   --code: var(--brand);
   --danger: #b3261e;
   --warn: #7a4f00;
-  --ring-track: #e2ddc8;
-  --shadow: 0 1px 2px rgb(40 43 74 / 6%), 0 1px 3px rgb(40 43 74 / 8%);
+  --ring-track: #ebe4df;
+  --shadow: 0 1px 2px rgb(19 33 58 / 6%), 0 1px 3px rgb(19 33 58 / 8%);
   color-scheme: light;
 }
 
 /* Dark theme: set by theme.js (follows the OS unless the user picked Light or Dark). */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1c1e35;
-  --surface: var(--brand);
-  --surface-2: #33375c;
+  --bg: var(--brand);
+  --surface: #013a85;
+  --surface-2: #1d5fbf;
   --text: var(--cream);
-  --muted: #a9aac0;
-  --border: #3b3f66;
+  --muted: #c9d6ee;
+  --border: #2f68bf;
   --primary: var(--cream);
   --primary-hover: #ffffff;
   --primary-text: var(--brand);
-  --primary-soft: #3a3e66;
-  --accent: #d9d3b0;
+  --primary-soft: #1d5fbf;
+  --accent: var(--cream);
   --code: var(--cream);
-  --danger: #ff9a8f;
-  --warn: #f0c15a;
-  --ring-track: #3b3f66;
-  --shadow: none;
+  --danger: #ffb4ab;
+  --warn: #ffd27a;
+  --ring-track: #2f68bf;
+  --shadow: 0 1px 3px rgb(0 20 60 / 35%);
 }
 
 * { box-sizing: border-box; }
@@ -107,6 +107,7 @@ input, select, textarea {
   padding: 8px 10px; width: 100%;
 }
 textarea { resize: vertical; font-size: 12px; }
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: .8; }
 input:focus, select:focus, textarea:focus, button:focus-visible, .account:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 1px;
 }

@@ -14,15 +14,15 @@ $g.InterpolationMode = 'HighQualityBicubic'
 
 $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
     (New-Object System.Drawing.Point 0, 0), (New-Object System.Drawing.Point $W, $H),
-    [System.Drawing.Color]::FromArgb(255, 28, 30, 53), [System.Drawing.Color]::FromArgb(255, 61, 66, 117))
+    [System.Drawing.Color]::FromArgb(255, 6, 22, 48), [System.Drawing.Color]::FromArgb(255, 1, 75, 170))
 $g.FillRectangle($bg, 0, 0, $W, $H)
 
 $icon = [System.Drawing.Image]::FromFile((Join-Path $root 'extension\icons\icon128.png'))
 $g.DrawImage($icon, 28, 76, 128, 128)
 $icon.Dispose()
 
-$cream = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 238, 235, 218))
-$soft = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 201, 202, 222))
+$cream = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 248, 243, 240))
+$soft = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 200, 214, 238))
 $title = New-Object System.Drawing.Font 'Segoe UI Semibold', 30, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
 $body = New-Object System.Drawing.Font 'Segoe UI', 16, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
 $g.DrawString('OTP Vault', $title, $cream, 168, 92)

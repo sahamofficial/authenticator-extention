@@ -1,4 +1,4 @@
-# Generates the extension icons (navy rounded tile with a cream padlock + timer dial).
+# Generates the extension icons (royal-blue rounded tile with a cream padlock + timer dial).
 # Usage:  pwsh scripts/make-icons.ps1
 Add-Type -AssemblyName System.Drawing
 
@@ -29,11 +29,11 @@ function Draw-Icon([int]$size, [float]$padding) {
     $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush (
         (New-Object System.Drawing.PointF $pad, $pad),
         (New-Object System.Drawing.PointF ($pad + $tile), ($pad + $tile)),
-        [System.Drawing.Color]::FromArgb(255, 61, 66, 117),
-        [System.Drawing.Color]::FromArgb(255, 31, 34, 64))
+        [System.Drawing.Color]::FromArgb(255, 26, 99, 196),
+        [System.Drawing.Color]::FromArgb(255, 1, 58, 133))
     $g.FillPath($brush, $bg)
 
-    $cream = [System.Drawing.Color]::FromArgb(255, 238, 235, 218)  # cream #EEEBDA
+    $cream = [System.Drawing.Color]::FromArgb(255, 248, 243, 240)  # cream #F8F3F0
     $u = $tile / 100.0
     $ox = $pad; $oy = $pad
 
@@ -49,7 +49,7 @@ function Draw-Icon([int]$size, [float]$padding) {
     $g.FillPath((New-Object System.Drawing.SolidBrush $cream), $body)
 
     # Timer dial cut into the body
-    $brand = [System.Drawing.Color]::FromArgb(255, 40, 43, 74)  # brand #282B4A
+    $brand = [System.Drawing.Color]::FromArgb(255, 1, 75, 170)  # brand #014BAA
     $dialPen = New-Object System.Drawing.Pen $brand, (6 * $u)
     $dialPen.StartCap = 'Round'; $dialPen.EndCap = 'Round'
     $g.DrawArc($dialPen, $ox + 38 * $u, $oy + 51 * $u, 24 * $u, 24 * $u, -90, 270)

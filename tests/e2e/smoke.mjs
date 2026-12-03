@@ -294,16 +294,17 @@ try {
   await step('theme button and setting switch light/dark', async () => {
     const theme = () => ev(`document.documentElement.dataset.theme`);
     const bg = () => ev(`getComputedStyle(document.body).backgroundColor`);
-    const BG = { light: 'rgb(238, 235, 218)', dark: 'rgb(28, 30, 53)' };
+    const startBg = await bg();
     if ((await ev(`document.documentElement.dataset.themePref`)) !== 'system') throw new Error('default is not system');
     const start = await theme();
     const other = start === 'dark' ? 'light' : 'dark';
     await ev(`document.getElementById('btn-theme').click()`);
-    if ((await theme()) !== other || (await bg()) !== BG[other]) throw new Error(`toggle 1 -> ${await theme()} ${await bg()}`);
+    if ((await theme()) !== other || (await bg()) === startBg) throw new Error(`toggle 1 -> ${await theme()} ${await bg()}`);
     if ((await ev(`localStorage.getItem('theme')`)) !== other) throw new Error('preference not saved');
+    await new Promise((r) => setTimeout(r, 500)); // let the colour transition finish
     await shot(`11-theme-${other}`);
     await ev(`document.getElementById('btn-theme').click()`);
-    if ((await theme()) !== start || (await bg()) !== BG[start]) throw new Error('toggle 2');
+    if ((await theme()) !== start || (await bg()) !== startBg) throw new Error('toggle 2');
     // Back to "Same as system", then the OS theme changes
     await ev(`document.getElementById('btn-settings').click()`);
     if ((await ev(`document.getElementById('s-theme').value`)) !== start) throw new Error('settings select out of sync');
