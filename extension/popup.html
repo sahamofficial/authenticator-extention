@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OTP Vault</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="vendor/jsQR.js"></script>
+  <script type="module" src="popup.js"></script>
+</head>
+<body>
+<div id="app">
+
+  <!-- First run -->
+  <section id="view-setup" class="view" hidden>
+    <div class="hero">
+      <img src="icons/icon128.png" alt="" width="64" height="64">
+      <h1>Welcome to OTP Vault</h1>
+      <p>Your two-factor codes are encrypted with a password that never leaves this device.</p>
+    </div>
+    <form id="setup-form" class="stack" novalidate>
+      <label>Create a password
+        <input type="password" id="setup-password" autocomplete="new-password">
+      </label>
+      <label>Confirm password
+        <input type="password" id="setup-confirm" autocomplete="new-password">
+      </label>
+      <p class="hint warn">There is no way to recover a forgotten password. Export a backup once you've added your accounts.</p>
+      <p class="error" id="setup-error" role="alert"></p>
+      <button type="submit" class="btn primary">Create vault</button>
+    </form>
+  </section>
+
+  <!-- Locked -->
+  <section id="view-unlock" class="view" hidden>
+    <div class="hero">
+      <img src="icons/icon128.png" alt="" width="64" height="64">
+      <h1>OTP Vault is locked</h1>
+      <p>Enter your password to see your codes.</p>
+    </div>
+    <form id="unlock-form" class="stack" novalidate>
+      <label>Password
+        <input type="password" id="unlock-password" autocomplete="current-password">
+      </label>
+      <p class="error" id="unlock-error" role="alert"></p>
+      <button type="submit" class="btn primary">Unlock</button>
+      <button type="button" class="link-btn" id="forgot-password">Forgot password?</button>
+    </form>
+  </section>
+
+  <!-- Code list -->
+  <section id="view-main" class="view" hidden>
+    <header class="topbar">
+      <h1>OTP Vault</h1>
+      <div class="actions">
+        <button class="icon-btn" id="btn-add" title="Add account" aria-label="Add account">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-settings" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-lock" title="Lock now" aria-label="Lock now">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        </button>
+      </div>
+    </header>
+    <div class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input type="search" id="search" placeholder="Search accounts" aria-label="Search accounts" autocomplete="off">
+    </div>
+    <ul id="account-list" class="accounts" aria-label="Accounts"></ul>
+    <div id="empty" class="empty" hidden>
+      <p><strong>No accounts yet</strong></p>
+      <p class="hint">Scan the QR code a website shows when you turn on two-factor authentication, or import your Google Authenticator accounts.</p>
+      <button class="btn primary" id="btn-add-empty">Add an account</button>
+    </div>
+    <p id="no-results" class="empty hint" hidden>No accounts match your search.</p>
+  </section>
+
+  <!-- Add account -->
+  <section id="view-add" class="view" hidden>
+    <header class="topbar">
+      <button class="icon-btn" data-back="main" title="Back" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <h1>Add account</h1>
+    </header>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="scan" aria-selected="true">Scan QR</button>
+      <button type="button" role="tab" data-tab="manual" aria-selected="false">Enter key</button>
+      <button type="button" role="tab" data-tab="link" aria-selected="false">Paste link</button>
+    </div>
+
+    <div class="tab-panel stack" data-panel="scan">
+      <button type="button" class="option popup-only" id="scan-page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
+        <span><strong>Scan QR code on this page</strong><small>Finds the QR code shown in the current tab</small></span>
+      </button>
+      <button type="button" class="option" id="scan-image">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>
+        <span><strong>Upload an image</strong><small>A screenshot or photo of a QR code</small></span>
+      </button>
+      <button type="button" class="option" id="scan-camera">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span><strong>Use your webcam</strong><small>Show it a QR code, such as a Google Authenticator export on your phone</small></span>
+      </button>
+      <div class="dropzone full-only" id="dropzone">Drop a QR code image here</div>
+      <p class="hint">You can also paste a copied QR code image with Ctrl+V.</p>
+      <p class="error" id="scan-error" role="alert"></p>
+      <input type="file" id="image-input" accept="image/*" hidden>
+    </div>
+
+    <form class="tab-panel stack" data-panel="manual" id="manual-form" hidden novalidate>
+      <label>Issuer
+        <input id="m-issuer" placeholder="e.g. GitHub" autocomplete="off">
+      </label>
+      <label>Account
+        <input id="m-label" placeholder="e.g. you@example.com" autocomplete="off">
+      </label>
+      <label>Secret key
+        <input id="m-secret" placeholder="e.g. JBSW Y3DP EHPK 3PXP" autocomplete="off" spellcheck="false" class="mono">
+      </label>
+      <details>
+        <summary>Advanced options</summary>
+        <div class="grid">
+          <label>Type
+            <select id="m-type"><option value="totp">Time-based</option><option value="hotp">Counter-based</option></select>
+          </label>
+          <label>Algorithm
+            <select id="m-algorithm"><option>SHA1</option><option>SHA256</option><option>SHA512</option></select>
+          </label>
+          <label>Digits
+            <select id="m-digits"><option>6</option><option>7</option><option>8</option></select>
+          </label>
+          <label id="m-period-wrap">Period (seconds)
+            <input id="m-period" type="number" value="30" min="1" max="3600">
+          </label>
+          <label id="m-counter-wrap" hidden>Counter
+            <input id="m-counter" type="number" value="0" min="0">
+          </label>
+        </div>
+      </details>
+      <p class="error" id="manual-error" role="alert"></p>
+      <button type="submit" class="btn primary">Add account</button>
+    </form>
+
+    <form class="tab-panel stack" data-panel="link" id="link-form" hidden novalidate>
+      <label>One or more links, each on its own line
+        <textarea id="link-input" rows="6" spellcheck="false" class="mono" placeholder="otpauth://totp/…&#10;otpauth-migration://offline?data=…"></textarea>
+      </label>
+      <p class="error" id="link-error" role="alert"></p>
+      <button type="submit" class="btn primary">Import</button>
+    </form>
+  </section>
+
+  <!-- Webcam scanner (full tab only) -->
+  <section id="view-camera" class="view" hidden>
+    <header class="topbar">
+      <button class="icon-btn" data-back="add" title="Back" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <h1>Scan with webcam</h1>
+    </header>
+    <div class="camera">
+      <video id="camera-video" playsinline muted></video>
+      <div class="camera-frame"></div>
+    </div>
+    <p class="hint center" id="camera-status">Starting camera…</p>
+  </section>
+
+  <!-- Edit account -->
+  <section id="view-edit" class="view" hidden>
+    <header class="topbar">
+      <button class="icon-btn" data-back="main" title="Back" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <h1>Edit account</h1>
+    </header>
+    <form id="edit-form" class="stack" novalidate>
+      <label>Issuer
+        <input id="e-issuer" autocomplete="off">
+      </label>
+      <label>Account
+        <input id="e-label" autocomplete="off">
+      </label>
+      <p class="hint" id="e-details"></p>
+      <p class="error" id="edit-error" role="alert"></p>
+      <button type="submit" class="btn primary">Save changes</button>
+    </form>
+    <div class="card">
+      <h2>Secret key</h2>
+      <p class="hint">Only reveal the secret key to move this account to another app.</p>
+      <code id="e-secret" class="secret" hidden></code>
+      <div class="row">
+        <button type="button" class="btn" id="e-show-secret">Show secret key</button>
+        <button type="button" class="btn" id="e-copy-link" hidden>Copy otpauth link</button>
+      </div>
+    </div>
+    <button type="button" class="btn danger" id="edit-delete">Delete account</button>
+  </section>
+
+  <!-- Settings -->
+  <section id="view-settings" class="view" hidden>
+    <header class="topbar">
+      <button class="icon-btn" data-back="main" title="Back" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+      <h1>Settings</h1>
+    </header>
+
+    <div class="card">
+      <h2>Auto-lock</h2>
+      <label>Lock the vault after
+        <select id="s-autolock">
+          <option value="1">1 minute of inactivity</option>
+          <option value="5">5 minutes of inactivity</option>
+          <option value="15">15 minutes of inactivity</option>
+          <option value="30">30 minutes of inactivity</option>
+          <option value="60">1 hour of inactivity</option>
+          <option value="0">Only when the browser closes</option>
+        </select>
+      </label>
+    </div>
+
+    <form class="card stack" id="password-form" novalidate>
+      <h2>Change password</h2>
+      <label>Current password <input type="password" id="p-current" autocomplete="current-password"></label>
+      <label>New password <input type="password" id="p-new" autocomplete="new-password"></label>
+      <label>Confirm new password <input type="password" id="p-confirm" autocomplete="new-password"></label>
+      <p class="error" id="password-error" role="alert"></p>
+      <button type="submit" class="btn">Change password</button>
+    </form>
+
+    <div class="card stack">
+      <h2>Backup &amp; restore</h2>
+      <p class="hint">Encrypted backups can be restored into OTP Vault on any computer.</p>
+      <button type="button" class="btn" id="backup-export">Export encrypted backup</button>
+      <button type="button" class="btn" id="backup-import">Restore from a backup file</button>
+      <button type="button" class="btn subtle" id="export-plain">Export as plain text (not encrypted)</button>
+      <input type="file" id="backup-input" accept=".json,.txt,application/json,text/plain" hidden>
+    </div>
+
+    <div class="card stack">
+      <h2>Danger zone</h2>
+      <button type="button" class="btn danger" id="reset-vault">Erase all data</button>
+    </div>
+
+    <p class="hint center" id="version"></p>
+  </section>
+
+  <dialog id="dialog">
+    <form id="dialog-form" class="stack" novalidate>
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-message" class="hint"></p>
+      <div id="dialog-inputs" class="stack"></div>
+      <p class="error" id="dialog-error" role="alert"></p>
+      <div class="row end">
+        <button type="button" class="btn" id="dialog-cancel">Cancel</button>
+        <button type="submit" class="btn primary" id="dialog-ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+</div>
+</body>
+</html>

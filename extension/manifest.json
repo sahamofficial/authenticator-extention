@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "OTP Vault - 2FA Authenticator",
+  "short_name": "OTP Vault",
+  "version": "1.0.0",
+  "description": "Encrypted two-factor (TOTP) code manager. Scan QR codes, import Google Authenticator exports. Works fully offline.",
+  "minimum_chrome_version": "116",
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "OTP Vault",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": ["storage", "alarms", "activeTab"],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Alt+Shift+O" },
+      "description": "Open OTP Vault"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  }
+}

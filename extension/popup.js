@@ -1,0 +1,979 @@
+import * as vault from './lib/vault.js';
+import { codeForAccount, secondsRemaining, clearKeyCache } from './lib/totp.js';
+import { makeAccount, parseOtpauthUri, buildOtpauthUri } from './lib/otpauth.js';
+import { isMigrationUri, parseMigrationUri } from './lib/migration.js';
+import { decodeQrFromBlob, decodeQrFromDataUrl, QrScanner } from './lib/qr.js';
+
+const $ = (id) => document.getElementById(id);
+const isFull = new URLSearchParams(location.search).has('full');
+const MIN_PASSWORD = 8;
+const VIEWS = ['setup', 'unlock', 'main', 'add', 'camera', 'edit', 'settings'];
+const RING_CIRC = 2 * Math.PI * 10;
+
+const ICONS = {
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+};
+const RING_SVG =
+  '<svg viewBox="0 0 26 26" aria-hidden="true"><circle class="track" cx="13" cy="13" r="10"/>' +
+  `<circle class="bar" cx="13" cy="13" r="10" stroke-dasharray="${RING_CIRC}"/></svg>`;
+
+const state = {
+  key: null,
+  accounts: [],
+  view: null,
+  rows: new Map(),
+  editingId: null,
+  tickTimer: null,
+  ticking: false,
+  scanner: null,
+  pendingRoute: location.hash.slice(1),
+};
+
+// ---------- small helpers ----------
+
+function el(tag, className) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  return node;
+}
+
+function iconButton(name, label) {
+  const b = el('button', 'icon-btn');
+  b.type = 'button';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+  return b;
+}
+
+function setError(id, message) {
+  $(id).textContent = message || '';
+}
+
+let toastTimer;
+function toast(message, ms = 2200) {
+  const t = $('toast');
+  t.textContent = message;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+async function busy(button, label, fn) {
+  // Option buttons contain an icon and title; only swap their subtitle line.
+  const target = button.querySelector('small') || button;
+  const old = target.textContent;
+  button.disabled = true;
+  target.textContent = label;
+  try {
+    return await fn();
+  } finally {
+    button.disabled = false;
+    target.textContent = old;
+  }
+}
+
+function passwordProblem(password, confirm) {
+  if (password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters`;
+  if (password !== confirm) return "The passwords don't match";
+  return '';
+}
+
+function displayName(acc) {
+  return acc.issuer || acc.label || 'account';
+}
+
+function formatCode(code) {
+  if (code.length === 8) return `${code.slice(0, 4)} ${code.slice(4)}`;
+  if (code.length >= 6) return `${code.slice(0, 3)} ${code.slice(3)}`;
+  return code;
+}
+
+function colorFor(text) {
+  let h = 0;
+  for (const ch of text.toLowerCase()) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  return `hsl(${h % 360} 55% 45%)`;
+}
+
+function download(filename, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = el('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function today() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** Open this page in a full browser tab (needed for file pickers and the webcam). */
+function openFullPage(route) {
+  chrome.tabs.create({ url: chrome.runtime.getURL(`popup.html?full=1#${route}`) });
+  window.close();
+}
+
+// ---------- dialog ----------
+
+function ask({ title, message = '', inputs = [], okLabel = 'OK', danger = false, cancel = true, validate }) {
+  const dlg = $('dialog');
+  const form = $('dialog-form');
+  const ok = $('dialog-ok');
+  const cancelBtn = $('dialog-cancel');
+  $('dialog-title').textContent = title;
+  $('dialog-message').textContent = message;
+  $('dialog-message').hidden = !message;
+  setError('dialog-error', '');
+  const box = $('dialog-inputs');
+  box.replaceChildren();
+  const fields = inputs.map((spec) => {
+    const input = el('input');
+    input.type = spec.type || 'password';
+    input.placeholder = spec.placeholder || '';
+    input.autocomplete = 'off';
+    input.setAttribute('aria-label', spec.placeholder || title);
+    box.append(input);
+    return input;
+  });
+  box.hidden = fields.length === 0;
+  ok.textContent = okLabel;
+  ok.classList.toggle('danger', danger);
+  ok.classList.toggle('primary', !danger);
+  cancelBtn.hidden = !cancel;
+
+  return new Promise((resolve) => {
+    const finish = (value) => {
+      form.removeEventListener('submit', onSubmit);
+      cancelBtn.removeEventListener('click', onCancel);
+      dlg.removeEventListener('cancel', onCancel);
+      dlg.close();
+      resolve(value);
+    };
+    const onCancel = (e) => {
+      e.preventDefault();
+      finish(null);
+    };
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      const values = fields.map((f) => f.value);
+      if (validate) {
+        ok.disabled = true;
+        try {
+          const problem = await validate(values);
+          if (problem) return setError('dialog-error', problem);
+        } catch (err) {
+          return setError('dialog-error', err.message);
+        } finally {
+          ok.disabled = false;
+        }
+      }
+      finish(values);
+    };
+    form.addEventListener('submit', onSubmit);
+    cancelBtn.addEventListener('click', onCancel);
+    dlg.addEventListener('cancel', onCancel);
+    dlg.showModal();
+    (fields[0] || ok).focus();
+  });
+}
+
+// ---------- navigation ----------
+
+function show(name) {
+  if (state.view === 'camera' && name !== 'camera') stopCamera();
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== name;
+  state.view = name;
+  if (name === 'setup') $('setup-password').focus();
+  if (name === 'unlock') $('unlock-password').focus();
+  if (name === 'main' && state.accounts.length) $('search').focus();
+}
+
+for (const b of document.querySelectorAll('[data-back]')) {
+  b.addEventListener('click', () => show(b.dataset.back));
+}
+
+function onUnlocked() {
+  renderList();
+  startTicking();
+  const route = state.pendingRoute;
+  state.pendingRoute = '';
+  if (isFull) history.replaceState(null, '', location.pathname + location.search);
+  if (route === 'scan') openAdd('scan');
+  else if (route === 'camera') startCamera();
+  else if (route === 'restore') openSettings().then(() => toast('Choose “Restore from a backup file”', 3500));
+  else show('main');
+}
+
+function lockUi() {
+  state.key = null;
+  state.accounts = [];
+  clearKeyCache();
+  stopTicking();
+  state.rows.clear();
+  $('account-list').replaceChildren();
+  $('unlock-password').value = '';
+  setError('unlock-error', '');
+  show('unlock');
+}
+
+async function lockNow() {
+  await vault.lock();
+  lockUi();
+}
+
+async function persist() {
+  await vault.saveAccounts(state.key, state.accounts);
+}
+
+// ---------- setup / unlock ----------
+
+$('setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = $('setup-password').value;
+  const problem = passwordProblem(pw, $('setup-confirm').value);
+  if (problem) return setError('setup-error', problem);
+  setError('setup-error', '');
+  await busy(e.target.querySelector('[type=submit]'), 'Creating…', async () => {
+    state.key = await vault.createVault(pw);
+    state.accounts = [];
+  });
+  $('setup-password').value = '';
+  $('setup-confirm').value = '';
+  onUnlocked();
+});
+
+$('unlock-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('unlock-password');
+  if (!input.value) return setError('unlock-error', 'Enter your password');
+  try {
+    await busy(e.target.querySelector('[type=submit]'), 'Unlocking…', async () => {
+      const { key, accounts } = await vault.unlock(input.value);
+      state.key = key;
+      state.accounts = accounts;
+    });
+  } catch (err) {
+    setError('unlock-error', err.message);
+    input.select();
+    return;
+  }
+  input.value = '';
+  setError('unlock-error', '');
+  onUnlocked();
+});
+
+async function confirmErase() {
+  const answer = await ask({
+    title: 'Erase all data?',
+    message:
+      'This permanently deletes every account saved in OTP Vault. You could lose access to sites that use these codes.\n\nType ERASE to confirm.',
+    inputs: [{ type: 'text', placeholder: 'ERASE' }],
+    okLabel: 'Erase everything',
+    danger: true,
+    validate: ([t]) => (t.trim().toUpperCase() === 'ERASE' ? '' : 'Type ERASE to confirm'),
+  });
+  if (!answer) return;
+  await vault.resetVault();
+  lockUi();
+  show('setup');
+  toast('All data erased');
+}
+
+$('forgot-password').addEventListener('click', confirmErase);
+
+// ---------- code list ----------
+
+function sortedAccounts() {
+  return [...state.accounts].sort(
+    (a, b) =>
+      displayName(a).localeCompare(displayName(b), undefined, { sensitivity: 'base' }) ||
+      a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }),
+  );
+}
+
+function buildRow(acc) {
+  const li = el('li', 'account');
+  li.tabIndex = 0;
+  const title = displayName(acc);
+
+  const avatar = el('div', 'avatar');
+  avatar.textContent = (title.trim()[0] || '?').toUpperCase();
+  avatar.style.background = colorFor(title);
+
+  const info = el('div', 'info');
+  const name = el('div', 'name');
+  if (acc.issuer) {
+    const strong = el('strong');
+    strong.textContent = acc.issuer;
+    name.append(strong);
+    if (acc.label) name.append(` · ${acc.label}`);
+  } else {
+    name.textContent = acc.label;
+  }
+  name.title = acc.issuer && acc.label ? `${acc.issuer} · ${acc.label}` : title;
+  const code = el('div', 'code');
+  code.textContent = '––– –––';
+  info.append(name, code);
+
+  const side = el('div', 'side');
+  const row = { el: li, code, account: acc, value: null, counter: null, ring: null };
+  if (acc.type === 'hotp') {
+    const next = iconButton('refresh', 'Next code');
+    next.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      nextHotp(acc.id);
+    });
+    side.append(next);
+  } else {
+    const ring = el('div', 'ring');
+    ring.innerHTML = RING_SVG;
+    const seconds = el('span');
+    ring.append(seconds);
+    side.append(ring);
+    row.ring = ring;
+    row.ringBar = ring.querySelector('.bar');
+    row.ringText = seconds;
+  }
+  const edit = iconButton('edit', 'Edit account');
+  edit.classList.add('edit');
+  edit.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    openEdit(acc.id);
+  });
+  side.append(edit);
+
+  li.append(avatar, info, side);
+  li.setAttribute('aria-label', `${name.title}. Press Enter to copy the code.`);
+  li.addEventListener('click', () => copyCode(acc.id));
+  li.addEventListener('keydown', (ev) => {
+    if (ev.target === li && (ev.key === 'Enter' || ev.key === ' ')) {
+      ev.preventDefault();
+      copyCode(acc.id);
+    }
+  });
+  row.search = `${acc.issuer} ${acc.label}`.toLowerCase();
+  return row;
+}
+
+function renderList() {
+  const list = $('account-list');
+  list.replaceChildren();
+  state.rows.clear();
+  for (const acc of sortedAccounts()) {
+    const row = buildRow(acc);
+    list.append(row.el);
+    state.rows.set(acc.id, row);
+  }
+  applyFilter();
+  tick();
+}
+
+function visibleRows() {
+  return [...state.rows.values()].filter((r) => !r.el.hidden);
+}
+
+function applyFilter() {
+  const q = $('search').value.trim().toLowerCase();
+  for (const row of state.rows.values()) row.el.hidden = Boolean(q) && !row.search.includes(q);
+  const hasAccounts = state.accounts.length > 0;
+  $('empty').hidden = hasAccounts;
+  $('search').parentElement.hidden = !hasAccounts;
+  $('no-results').hidden = !hasAccounts || visibleRows().length > 0;
+}
+
+async function updateRow(row, now) {
+  const acc = row.account;
+  try {
+    const counter = acc.type === 'hotp' ? acc.counter : Math.floor(now / 1000 / acc.period);
+    if (row.counter !== counter) {
+      row.counter = counter;
+      row.value = await codeForAccount(acc, now);
+      row.code.textContent = formatCode(row.value);
+    }
+    if (row.ring) {
+      const remaining = secondsRemaining(acc.period, now);
+      row.ringBar.style.transition = remaining === acc.period ? 'none' : '';
+      row.ringBar.style.strokeDashoffset = String(RING_CIRC * (1 - remaining / acc.period));
+      row.ringText.textContent = String(remaining);
+      const expiring = remaining <= 5;
+      row.ring.classList.toggle('expiring', expiring);
+      row.code.classList.toggle('expiring', expiring);
+    }
+  } catch (err) {
+    row.value = null;
+    row.code.textContent = 'Invalid key';
+    console.error(err);
+  }
+}
+
+async function tick() {
+  if (!state.key || state.ticking) return;
+  state.ticking = true;
+  try {
+    const now = Date.now();
+    await Promise.all([...state.rows.values()].map((row) => updateRow(row, now)));
+  } finally {
+    state.ticking = false;
+  }
+}
+
+function startTicking() {
+  stopTicking();
+  state.tickTimer = setInterval(tick, 500);
+}
+
+function stopTicking() {
+  clearInterval(state.tickTimer);
+  state.tickTimer = null;
+}
+
+async function copyCode(id) {
+  const row = state.rows.get(id);
+  if (!row?.value) return;
+  try {
+    await navigator.clipboard.writeText(row.value);
+  } catch {
+    return toast("Couldn't copy the code");
+  }
+  row.el.classList.add('copied');
+  setTimeout(() => row.el.classList.remove('copied'), 600);
+  toast(`Copied code for ${displayName(row.account)}`);
+}
+
+async function nextHotp(id) {
+  const acc = state.accounts.find((a) => a.id === id);
+  if (!acc) return;
+  acc.counter += 1;
+  await persist();
+  const row = state.rows.get(id);
+  if (row) await updateRow(row, Date.now());
+  copyCode(id);
+}
+
+$('search').addEventListener('input', applyFilter);
+$('search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const first = visibleRows()[0];
+    if (first) copyCode(first.account.id);
+  }
+});
+$('btn-add').addEventListener('click', () => openAdd('scan'));
+$('btn-add-empty').addEventListener('click', () => openAdd('scan'));
+$('btn-settings').addEventListener('click', () => openSettings());
+$('btn-lock').addEventListener('click', lockNow);
+
+// ---------- importing ----------
+
+function fingerprint(acc) {
+  return `${acc.type}:${acc.secret}`;
+}
+
+/** Parse text containing otpauth:// and/or otpauth-migration:// links, one per line. */
+function parseLinks(text) {
+  const lines = String(text)
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!lines.length) throw new Error('Paste at least one link');
+  const result = { accounts: [], skipped: [], moreBatches: null };
+  const prefix = (i) => (lines.length > 1 ? `Line ${i + 1}: ` : '');
+  lines.forEach((line, i) => {
+    try {
+      if (isMigrationUri(line)) {
+        const r = parseMigrationUri(line);
+        result.accounts.push(...r.accounts);
+        result.skipped.push(...r.skipped);
+        if (r.batchIndex + 1 < r.batchSize) result.moreBatches = { index: r.batchIndex + 1, size: r.batchSize };
+      } else if (/^otpauth:\/\//i.test(line)) {
+        result.accounts.push(parseOtpauthUri(line));
+      } else {
+        result.skipped.push(`${prefix(i)}not an otpauth:// link`);
+      }
+    } catch (err) {
+      result.skipped.push(`${prefix(i)}${err.message}`);
+    }
+  });
+  return result;
+}
+
+function parseScanned(text) {
+  if (!/^otpauth(-migration)?:\/\//i.test(text.trim())) {
+    throw new Error("That QR code isn't a two-factor setup code.");
+  }
+  return parseLinks(text);
+}
+
+/** Add parsed accounts (skipping duplicates), save, and return a summary. */
+async function addParsed(parsed) {
+  if (!parsed.accounts.length) throw new Error(parsed.skipped[0] || 'No accounts found');
+  const existing = new Set(state.accounts.map(fingerprint));
+  let added = 0;
+  let dupes = 0;
+  for (const acc of parsed.accounts) {
+    const fp = fingerprint(acc);
+    if (existing.has(fp)) {
+      dupes++;
+      continue;
+    }
+    existing.add(fp);
+    state.accounts.push(acc);
+    added++;
+  }
+  if (added) {
+    await persist();
+    renderList();
+  }
+  let message = added ? `Added ${added} account${added === 1 ? '' : 's'}` : 'Nothing new to add';
+  if (dupes) message += ` · ${dupes} already saved`;
+  if (parsed.skipped.length) message += ` · ${parsed.skipped.length} skipped`;
+  return { message, skipped: parsed.skipped, moreBatches: parsed.moreBatches };
+}
+
+async function finishImport(summary) {
+  if (summary.moreBatches) {
+    openAdd('scan');
+    toast(`${summary.message}. Now scan QR code ${summary.moreBatches.index + 1} of ${summary.moreBatches.size}.`, 5000);
+  } else {
+    show('main');
+    toast(summary.message, 3500);
+  }
+  if (summary.skipped.length) {
+    await ask({ title: 'Some accounts were skipped', message: summary.skipped.join('\n'), cancel: false });
+  }
+}
+
+async function importScannedText(text) {
+  await finishImport(await addParsed(parseScanned(text)));
+}
+
+// ---------- add view ----------
+
+function selectTab(name) {
+  for (const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === name));
+  for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== name;
+  const first = document.querySelector(`[data-panel="${name}"] input, [data-panel="${name}"] textarea`);
+  first?.focus();
+}
+
+function openAdd(tab = 'scan') {
+  for (const id of ['scan-error', 'manual-error', 'link-error']) setError(id, '');
+  show('add');
+  selectTab(tab);
+}
+
+for (const b of document.querySelectorAll('[data-tab]')) {
+  b.addEventListener('click', () => selectTab(b.dataset.tab));
+}
+
+async function withScan(button, fn) {
+  setError('scan-error', '');
+  try {
+    await busy(button, 'Scanning…', fn);
+  } catch (err) {
+    setError('scan-error', err.message);
+  }
+}
+
+$('scan-page').addEventListener('click', (e) => {
+  const button = e.currentTarget;
+  withScan(button, async () => {
+    let dataUrl;
+    try {
+      dataUrl = await chrome.tabs.captureVisibleTab({ format: 'png' });
+    } catch {
+      throw new Error("This tab can't be scanned. Browser pages such as chrome:// and the Web Store are off-limits.");
+    }
+    const text = await decodeQrFromDataUrl(dataUrl);
+    if (!text) throw new Error('No QR code found. Make sure the whole code is visible on screen, then try again.');
+    await importScannedText(text);
+  });
+});
+
+$('scan-image').addEventListener('click', () => {
+  if (!isFull) return openFullPage('scan');
+  $('image-input').click();
+});
+
+async function scanImageFile(file, button) {
+  await withScan(button, async () => {
+    const text = await decodeQrFromBlob(file);
+    if (!text) throw new Error('No QR code found in that image.');
+    await importScannedText(text);
+  });
+}
+
+$('image-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) await scanImageFile(file, $('scan-image'));
+});
+
+const dropzone = $('dropzone');
+dropzone.addEventListener('click', () => $('image-input').click());
+for (const type of ['dragenter', 'dragover']) {
+  dropzone.addEventListener(type, (e) => {
+    e.preventDefault();
+    dropzone.classList.add('over');
+  });
+}
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('over'));
+dropzone.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropzone.classList.remove('over');
+  const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('image/'));
+  if (file) scanImageFile(file, $('scan-image'));
+  else setError('scan-error', 'Drop an image file');
+});
+
+document.addEventListener('paste', async (e) => {
+  if (!state.key || !['main', 'add'].includes(state.view)) return;
+  const image = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+  if (image) {
+    e.preventDefault();
+    if (state.view !== 'add') openAdd('scan');
+    return scanImageFile(image.getAsFile(), $('scan-image'));
+  }
+  const text = e.clipboardData?.getData('text') || '';
+  if (e.target.closest?.('#manual-form, #link-form')) return;
+  if (/^otpauth(-migration)?:\/\//i.test(text.trim())) {
+    e.preventDefault();
+    try {
+      await finishImport(await addParsed(parseLinks(text)));
+    } catch (err) {
+      toast(err.message, 4000);
+    }
+  }
+});
+
+$('scan-camera').addEventListener('click', () => {
+  if (!isFull) return openFullPage('camera');
+  startCamera();
+});
+
+$('m-type').addEventListener('change', () => {
+  const hotp = $('m-type').value === 'hotp';
+  $('m-period-wrap').hidden = hotp;
+  $('m-counter-wrap').hidden = !hotp;
+});
+
+$('manual-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const acc = makeAccount({
+      type: $('m-type').value,
+      issuer: $('m-issuer').value,
+      label: $('m-label').value,
+      secret: $('m-secret').value,
+      algorithm: $('m-algorithm').value,
+      digits: $('m-digits').value,
+      period: $('m-period').value,
+      counter: $('m-counter').value,
+    });
+    await finishImport(await addParsed({ accounts: [acc], skipped: [] }));
+    e.target.reset();
+    $('m-type').dispatchEvent(new Event('change'));
+  } catch (err) {
+    setError('manual-error', err.message);
+  }
+});
+
+$('link-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await finishImport(await addParsed(parseLinks($('link-input').value)));
+    $('link-input').value = '';
+  } catch (err) {
+    setError('link-error', err.message);
+  }
+});
+
+// ---------- webcam ----------
+
+async function startCamera() {
+  show('camera');
+  const status = $('camera-status');
+  status.textContent = 'Starting camera…';
+  const seen = new Set();
+  const scanner = new QrScanner($('camera-video'), async (text) => {
+    if (seen.has(text)) return;
+    seen.add(text);
+    try {
+      const summary = await addParsed(parseScanned(text));
+      if (summary.moreBatches) {
+        status.textContent = `${summary.message}. Now show QR code ${summary.moreBatches.index + 1} of ${summary.moreBatches.size}.`;
+        return;
+      }
+      stopCamera();
+      await finishImport(summary);
+    } catch (err) {
+      status.textContent = `${err.message} Still scanning…`;
+    }
+  });
+  state.scanner = scanner;
+  try {
+    await scanner.start();
+    status.textContent = 'Hold the QR code inside the frame.';
+  } catch (err) {
+    if (err.name === 'NotAllowedError') status.textContent = 'Camera access was blocked. Allow it using the camera icon in the address bar, then reload this page.';
+    else if (err.name === 'NotFoundError') status.textContent = 'No camera was found.';
+    else status.textContent = `Couldn't start the camera: ${err.message}`;
+  }
+}
+
+function stopCamera() {
+  state.scanner?.stop();
+  state.scanner = null;
+}
+
+// ---------- edit ----------
+
+function editingAccount() {
+  return state.accounts.find((a) => a.id === state.editingId);
+}
+
+function openEdit(id) {
+  state.editingId = id;
+  const acc = editingAccount();
+  if (!acc) return;
+  $('e-issuer').value = acc.issuer;
+  $('e-label').value = acc.label;
+  $('e-details').textContent =
+    acc.type === 'hotp'
+      ? `Counter-based · ${acc.algorithm} · ${acc.digits} digits · counter ${acc.counter}`
+      : `Time-based · ${acc.algorithm} · ${acc.digits} digits · new code every ${acc.period}s`;
+  $('e-secret').hidden = true;
+  $('e-secret').textContent = '';
+  $('e-show-secret').hidden = false;
+  $('e-copy-link').hidden = true;
+  setError('edit-error', '');
+  show('edit');
+  $('e-issuer').focus();
+}
+
+$('edit-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const acc = editingAccount();
+  if (!acc) return show('main');
+  const issuer = $('e-issuer').value.trim();
+  const label = $('e-label').value.trim();
+  if (!issuer && !label) return setError('edit-error', 'Enter an issuer or an account name');
+  acc.issuer = issuer;
+  acc.label = label;
+  await persist();
+  renderList();
+  show('main');
+  toast('Saved');
+});
+
+$('e-show-secret').addEventListener('click', () => {
+  const acc = editingAccount();
+  if (!acc) return;
+  $('e-secret').textContent = acc.secret.match(/.{1,4}/g).join(' ');
+  $('e-secret').hidden = false;
+  $('e-show-secret').hidden = true;
+  $('e-copy-link').hidden = false;
+});
+
+$('e-copy-link').addEventListener('click', async () => {
+  const acc = editingAccount();
+  if (!acc) return;
+  await navigator.clipboard.writeText(buildOtpauthUri(acc));
+  toast('otpauth link copied');
+});
+
+$('edit-delete').addEventListener('click', async () => {
+  const acc = editingAccount();
+  if (!acc) return;
+  const ok = await ask({
+    title: `Delete ${displayName(acc)}?`,
+    message:
+      "You won't be able to get codes for this account any more. Turn off two-factor authentication on the site, or move it to another app, first.",
+    okLabel: 'Delete',
+    danger: true,
+  });
+  if (!ok) return;
+  state.accounts = state.accounts.filter((a) => a.id !== acc.id);
+  await persist();
+  renderList();
+  show('main');
+  toast('Account deleted');
+});
+
+// ---------- settings ----------
+
+async function openSettings() {
+  const settings = await vault.getSettings();
+  $('s-autolock').value = String(settings.autoLockMinutes);
+  for (const id of ['p-current', 'p-new', 'p-confirm']) $(id).value = '';
+  setError('password-error', '');
+  show('settings');
+}
+
+$('s-autolock').addEventListener('change', async () => {
+  await vault.saveSettings({ autoLockMinutes: Number($('s-autolock').value) });
+  await vault.touch();
+  toast('Auto-lock updated');
+});
+
+$('password-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const problem = passwordProblem($('p-new').value, $('p-confirm').value);
+  if (problem) return setError('password-error', problem);
+  try {
+    await busy(e.target.querySelector('[type=submit]'), 'Changing…', async () => {
+      state.key = await vault.changePassword($('p-current').value, $('p-new').value);
+    });
+  } catch (err) {
+    return setError('password-error', err.message === 'Wrong password' ? 'Your current password is incorrect' : err.message);
+  }
+  for (const id of ['p-current', 'p-new', 'p-confirm']) $(id).value = '';
+  setError('password-error', '');
+  toast('Password changed');
+});
+
+$('backup-export').addEventListener('click', async (e) => {
+  if (!state.accounts.length) return toast('There are no accounts to back up yet');
+  const button = e.currentTarget;
+  const answer = await ask({
+    title: 'Export encrypted backup',
+    message: "Choose a password for the backup file. You'll need it to restore. It can be the same as your vault password.",
+    inputs: [{ placeholder: 'Backup password' }, { placeholder: 'Confirm backup password' }],
+    okLabel: 'Export',
+    validate: ([a, b]) => passwordProblem(a, b),
+  });
+  if (!answer) return;
+  await busy(button, 'Encrypting…', async () => {
+    const backup = await vault.createBackup(answer[0], state.accounts);
+    download(`otp-vault-backup-${today()}.json`, JSON.stringify(backup, null, 2), 'application/json');
+  });
+  toast('Backup exported');
+});
+
+$('backup-import').addEventListener('click', () => {
+  if (!isFull) return openFullPage('restore');
+  $('backup-input').click();
+});
+
+$('backup-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const text = await file.text();
+  let backup = null;
+  try {
+    backup = JSON.parse(text);
+  } catch {
+    /* not JSON: try plain otpauth links below */
+  }
+  try {
+    if (backup?.format === vault.BACKUP_FORMAT) {
+      let restored = null;
+      const answer = await ask({
+        title: 'Restore backup',
+        message: `Enter the password for ${file.name}.`,
+        inputs: [{ placeholder: 'Backup password' }],
+        okLabel: 'Restore',
+        validate: async ([pw]) => {
+          restored = await vault.readBackup(pw, backup);
+          return '';
+        },
+      });
+      if (!answer) return;
+      const accounts = [];
+      const skipped = [];
+      for (const a of restored) {
+        try {
+          accounts.push(makeAccount(a));
+        } catch (err) {
+          skipped.push(`${displayName(a)}: ${err.message}`);
+        }
+      }
+      await finishImport(await addParsed({ accounts, skipped }));
+    } else if (/otpauth(-migration)?:\/\//i.test(text)) {
+      await finishImport(await addParsed(parseLinks(text)));
+    } else {
+      throw new Error('This file is not an OTP Vault backup or a list of otpauth:// links');
+    }
+  } catch (err) {
+    toast(err.message, 4000);
+  }
+});
+
+$('export-plain').addEventListener('click', async () => {
+  if (!state.accounts.length) return toast('There are no accounts to export yet');
+  const ok = await ask({
+    title: 'Export without encryption?',
+    message:
+      'The file will contain every secret key in readable form. Anyone who gets it can generate your codes. Delete it as soon as you have imported it elsewhere.',
+    okLabel: 'Export anyway',
+    danger: true,
+  });
+  if (!ok) return;
+  download(`otp-vault-export-${today()}.txt`, `${state.accounts.map(buildOtpauthUri).join('\n')}\n`, 'text/plain');
+});
+
+$('reset-vault').addEventListener('click', confirmErase);
+
+// ---------- activity, cross-tab sync, startup ----------
+
+let lastTouch = 0;
+function activity() {
+  if (!state.key) return;
+  const now = Date.now();
+  if (now - lastTouch > 15000) {
+    lastTouch = now;
+    vault.touch();
+  }
+}
+document.addEventListener('pointerdown', activity);
+document.addEventListener('keydown', activity);
+
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area === 'session' && changes.vaultKey && !changes.vaultKey.newValue && state.key) {
+    lockUi();
+    return;
+  }
+  if (area !== 'local' || !changes.vault) return;
+  const next = changes.vault.newValue;
+  if (!next) {
+    if (state.view !== 'setup') {
+      lockUi();
+      show('setup');
+    }
+    return;
+  }
+  if (state.key && !vault.isOwnWrite(next)) {
+    try {
+      state.accounts = await vault.loadAccounts(state.key);
+      renderList();
+    } catch {
+      lockUi(); // the password was changed in another window
+    }
+  }
+});
+
+async function init() {
+  if (isFull) document.body.classList.add('full');
+  $('version').textContent = `OTP Vault ${chrome.runtime.getManifest().version}`;
+  if (!(await vault.hasVault())) return show('setup');
+  const key = await vault.getUnlockedKey();
+  if (!key) return show('unlock');
+  try {
+    state.accounts = await vault.loadAccounts(key);
+    state.key = key;
+  } catch {
+    await vault.lock();
+    return show('unlock');
+  }
+  await vault.touch();
+  onUnlocked();
+}
+
+init().catch((err) => {
+  console.error(err);
+  toast(`Something went wrong: ${err.message}`, 6000);
+});
