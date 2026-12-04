@@ -1358,12 +1358,29 @@ async function allowTabSignIn() {
   const ok = await ask({
     title: 'Allow Google sign-in',
     message:
-      "This browser doesn't have Chrome's built-in sign-in for extensions, so Keyfort signs in to Google in a normal tab instead.\n\nYour browser will ask to let Keyfort read that tab's address on " +
-      `${chrome.runtime.id}.chromiumapp.org, where Google sends you back after signing in. Keyfort only uses it to receive the sign-in, then closes the tab.`,
+      "This browser doesn't have Chrome's built-in sign-in for extensions, so Keyfort signs in to Google in a normal tab instead.\n\n" +
+      `After you click Continue, a small box opens under the address bar asking to let Keyfort read ${chrome.runtime.id}.chromiumapp.org, where Google sends you back after signing in. Click Allow there. Keyfort only uses it to receive the sign-in, then closes the tab.\n\n` +
+      "In Brave you can skip this step by turning on \"Allow Google login for extensions\" in Settings → Extensions.",
     okLabel: 'Continue',
   });
   if (!ok) return false;
-  if (await drive.requestTabPermission()) return true;
+  // The browser's prompt is small and sits up by the address bar; point at it until it's answered.
+  const hint = document.createElement('div');
+  hint.className = 'perm-hint';
+  hint.setAttribute('role', 'status');
+  const card = document.createElement('div');
+  const arrow = document.createElement('b');
+  arrow.textContent = '↑';
+  card.append(arrow, 'Click Allow in the box your browser opened under the address bar to continue signing in to Google.');
+  hint.append(card);
+  document.body.append(hint);
+  let allowed;
+  try {
+    allowed = await drive.requestTabPermission();
+  } finally {
+    hint.remove();
+  }
+  if (allowed) return true;
   toast('Google sign-in needs that permission in this browser', 4000);
   return false;
 }
