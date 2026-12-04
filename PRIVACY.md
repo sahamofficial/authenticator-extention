@@ -32,7 +32,9 @@ If you choose **Connect Google Drive** or **Restore from Google Drive**:
   in readable form never leave your device, so neither Google nor we can read your accounts.
 - Keyfort reads your Google account's email address through the Drive API to show which account is
   connected. It is stored only in your browser.
-- The sign-in token is managed by Chrome. Keyfort uses it only to talk to Google Drive.
+- Google gives Keyfort an access token that lasts about an hour. It is kept only in the browser's memory
+  (never written to disk) and used only to talk to Google Drive. Keyfort renews it in the background
+  while sync is on.
 - Data goes directly between your browser and Google. It never passes through any server of ours. We
   have none.
 - **Disconnect** (in Settings) stops syncing and revokes Keyfort's access to your Google account. You

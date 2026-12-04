@@ -1,34 +1,87 @@
-// Google sign-in (chrome.identity) and the Drive "appDataFolder": a hidden folder only Keyfort can
-// read or write. Keyfort never sees the rest of the user's Drive. Only encrypted data is uploaded.
+// Google sign-in and the Drive "appDataFolder": a hidden folder only Keyfort can read or write.
+// Keyfort never sees the rest of the user's Drive. Only encrypted data is uploaded.
+//
+// Sign-in uses chrome.identity.launchWebAuthFlow: Google's normal web sign-in, which redirects to
+// https://<extension-id>.chromiumapp.org/. It needs an OAuth client of type "Web application" whose ID
+// is manifest.oauth2.client_id. Google's tokens last an hour; they are kept in memory-only session
+// storage and renewed silently (prompt=none) when they run out.
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const TOKEN_KEY = 'googleToken';
 export const FILE_NAME = 'keyfort-vault.json';
 
 /** Sign-in is missing or was revoked; the user has to connect again. */
 export class AuthError extends Error {}
 
+const SIGN_IN_AGAIN = 'Sign in to Google again to keep syncing.';
+const TRY_AGAIN = 'Google sign-in failed. Please try again.';
+
 function friendlyAuthError(message = '') {
-  if (/did not approve|canceled|cancelled|closed/i.test(message)) return 'Google sign-in was cancelled.';
-  if (/bad client id|invalid_client|OAuth2 not granted|client_id/i.test(message)) {
-    return 'Google sign-in is not set up for this copy of Keyfort (OAuth client ID).';
+  if (/did not approve|canceled|cancelled|closed|access_denied/i.test(message)) return 'Google sign-in was cancelled.';
+  if (/invalid_client|redirect_uri|unauthorized_client|client_id/i.test(message)) {
+    return 'Google sign-in is not set up for this copy of Keyfort (OAuth client ID or redirect URI).';
   }
-  if (/not signed in|user is not signed/i.test(message)) return 'Sign in to Chrome with your Google account first.';
-  return message || 'Google sign-in failed.';
+  return message || TRY_AGAIN;
 }
 
-export async function getToken(interactive = false) {
-  if (!chrome.identity?.getAuthToken) {
-    throw new AuthError('Google Drive sync needs Google Chrome. This browser does not support Chrome sign-in.');
-  }
-  let result;
+async function cachedToken() {
+  const { [TOKEN_KEY]: t } = await chrome.storage.session.get(TOKEN_KEY);
+  return t?.token && t.expiresAt - 60000 > Date.now() ? t.token : null;
+}
+
+async function forgetToken() {
+  await chrome.storage.session.remove(TOKEN_KEY);
+}
+
+async function webSignIn(interactive) {
+  if (!chrome.identity?.launchWebAuthFlow) throw new AuthError('This browser does not support Google sign-in for extensions.');
+  const clientId = chrome.runtime.getManifest().oauth2?.client_id;
+  if (!clientId || clientId.startsWith('YOUR_CLIENT_ID')) throw new AuthError(friendlyAuthError('client_id'));
+  const state = crypto.randomUUID();
+  const { sync } = await chrome.storage.local.get('sync');
+  const params = new URLSearchParams({
+    client_id: clientId,
+    response_type: 'token',
+    redirect_uri: chrome.identity.getRedirectURL(),
+    scope: SCOPE,
+    state,
+    prompt: interactive ? 'select_account' : 'none',
+  });
+  if (sync?.email) params.set('login_hint', sync.email);
+
+  let redirect;
   try {
-    result = await chrome.identity.getAuthToken({ interactive });
+    redirect = await chrome.identity.launchWebAuthFlow({
+      url: `${AUTH}?${params}`,
+      interactive,
+      // Let Google's silent sign-in finish its redirects instead of giving up on the first page load.
+      ...(interactive ? {} : { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 15000 }),
+    });
   } catch (err) {
-    throw new AuthError(interactive ? friendlyAuthError(err.message) : 'Sign in to Google again to keep syncing.');
+    throw new AuthError(interactive ? friendlyAuthError(err.message) : SIGN_IN_AGAIN);
   }
-  const token = typeof result === 'string' ? result : result?.token;
-  if (!token) throw new AuthError('Sign in to Google again to keep syncing.');
+  const result = new URLSearchParams(new URL(redirect).hash.slice(1));
+  if (result.get('state') !== state) throw new AuthError(interactive ? TRY_AGAIN : SIGN_IN_AGAIN);
+  if (result.get('error')) throw new AuthError(interactive ? friendlyAuthError(result.get('error')) : SIGN_IN_AGAIN);
+  const token = result.get('access_token');
+  if (!token) throw new AuthError(interactive ? TRY_AGAIN : SIGN_IN_AGAIN);
+  if (!(result.get('scope') || SCOPE).split(' ').includes(SCOPE)) {
+    throw new AuthError('Keyfort needs permission to use its Google Drive app folder. Connect again and allow it.');
+  }
+  const expiresAt = Date.now() + (Number(result.get('expires_in')) || 3600) * 1000;
+  await chrome.storage.session.set({ [TOKEN_KEY]: { token, expiresAt } });
   return token;
+}
+
+/** A Google access token. interactive = show Google's sign-in window (do it from a full tab, not the popup). */
+export async function getToken(interactive = false) {
+  if (!interactive) {
+    const token = await cachedToken();
+    if (token) return token;
+  }
+  return webSignIn(interactive);
 }
 
 async function request(url, init = {}, retry = true) {
@@ -40,11 +93,11 @@ async function request(url, init = {}, retry = true) {
     throw new Error("Couldn't reach Google Drive. Check your internet connection.");
   }
   if (res.status === 401 && retry) {
-    // The cached token expired or was revoked: drop it and try once with a fresh one.
-    await chrome.identity.removeCachedAuthToken({ token });
+    // The token expired early or was revoked: drop it and try once with a fresh one.
+    await forgetToken();
     return request(url, init, false);
   }
-  if (res.status === 401) throw new AuthError('Sign in to Google again to keep syncing.');
+  if (res.status === 401) throw new AuthError(SIGN_IN_AGAIN);
   if (!res.ok) {
     let detail = '';
     try {
@@ -113,13 +166,16 @@ export async function remove(id) {
 
 /** Forget the token here and revoke Keyfort's access to the Google account. */
 export async function signOut() {
-  let token = null;
-  try {
-    token = await getToken(false);
-  } catch {
-    return;
+  let token = await cachedToken();
+  if (!token) {
+    try {
+      token = await webSignIn(false); // silently, just to have something to revoke
+    } catch {
+      /* not signed in any more: nothing to revoke */
+    }
   }
-  await chrome.identity.removeCachedAuthToken({ token });
+  await forgetToken();
+  if (!token) return;
   try {
     await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: 'POST' });
   } catch {

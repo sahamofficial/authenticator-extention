@@ -1,8 +1,13 @@
 # Setting up Google sign-in for Drive sync
 
-Drive sync uses Chrome's built-in Google sign-in (`chrome.identity`). Google only lets an extension
-sign in once it has an **OAuth client ID** tied to its Web Store ID. Until you add one, "Connect Google
-Drive" shows "Google sign-in is not set up for this copy of Keyfort". Everything else keeps working.
+Drive sync signs in with Google's normal web sign-in, opened through `chrome.identity.launchWebAuthFlow`.
+Google sends the user back to `https://<extension-id>.chromiumapp.org/`, an address Chrome reserves for
+the extension. That needs an **OAuth client ID** of type **Web application** that allows this address.
+Until you add one, "Connect Google Drive" shows "Google sign-in is not set up for this copy of Keyfort".
+Everything else keeps working.
+
+Keyfort's extension ID is **`hafdedhofmdejpocnikidjkfalldjmna`**, so its redirect URI is
+**`https://hafdedhofmdejpocnikidjkfalldjmna.chromiumapp.org/`** (with the slash at the end).
 
 You do this once. It takes about 15 minutes.
 
@@ -33,8 +38,15 @@ Keyfort, and copy the **Item ID** (32 letters, e.g. `abcdefghijklmnopabcdefghijk
 ## 4. Create the OAuth client
 
 1. **Google Auth Platform → Clients → Create client**.
-2. Application type: **Chrome Extension**. Name: "Keyfort". Item ID: the ID from step 1.
-3. Copy the **Client ID** (ends in `.apps.googleusercontent.com`).
+2. Application type: **Web application**. Name: "Keyfort".
+3. Leave **Authorized JavaScript origins** empty. Under **Authorized redirect URIs**, add
+   `https://<your extension ID>.chromiumapp.org/` (for Keyfort:
+   `https://hafdedhofmdejpocnikidjkfalldjmna.chromiumapp.org/`), including the slash at the end.
+4. Click **Create** and copy the **Client ID** (ends in `.apps.googleusercontent.com`). You don't need the
+   client secret; Keyfort doesn't use it.
+
+Don't use the "Chrome Extension" client type. Its sign-in relies on a custom URI scheme that Google now
+blocks on new clients ("Error 400: invalid_request. Custom URI scheme is not supported on Chrome apps").
 
 ## 5. Put the client ID in the manifest
 
@@ -51,8 +63,8 @@ Then `npm run package` and upload the new zip.
 
 ## Testing before you publish (unpacked)
 
-An unpacked copy gets a different extension ID, so Google rejects its sign-in. To give it the
-published ID:
+An unpacked copy gets a different extension ID, so its redirect URI isn't on the client and Google
+rejects its sign-in. To give it the published ID:
 
 1. In the developer dashboard, open Keyfort → **Package** → **View public key**, and copy the key
    (the long base64 text between the BEGIN/END lines, joined into one line).
@@ -62,5 +74,7 @@ published ID:
 `npm run package` strips the `key` entry from the zip it builds, so you can leave it in while you work.
 Don't keep the published and the unpacked copy enabled at the same time, because they share an ID.
 
-Sign-in uses the Google account you're signed into Chrome with. It only works in Google Chrome
-(not Edge, Brave or other Chromium browsers, which don't implement `chrome.identity.getAuthToken`).
+Google's access tokens last an hour. Keyfort keeps them only in memory and renews them silently in the
+background. If Google needs the user again (for example, they signed out of Google), sync pauses and
+Keyfort shows a "Sign in" button. This works in Chrome and in other Chromium browsers that install from
+the Chrome Web Store, such as Edge and Brave.

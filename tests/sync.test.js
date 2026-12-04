@@ -117,16 +117,24 @@ function fakeChrome(drive) {
   };
   const device = {
     signedIn: true,
+    authCalls: [],
     chrome: {
-      runtime: { id: 'test', sendMessage: async () => { throw new Error('no service worker'); } },
+      runtime: {
+        id: 'test',
+        getManifest: () => ({ version: '1.1.0', oauth2: { client_id: 'test.apps.googleusercontent.com' } }),
+        sendMessage: async () => { throw new Error('no service worker'); },
+      },
       storage: { local: area(), session: area(), onChanged: { addListener() {} } },
       alarms: { create: async () => {}, clear: async () => true },
       identity: {
-        getAuthToken: async () => {
-          if (!device.signedIn) throw new Error('The user is not signed in.');
-          return { token: drive.token };
+        getRedirectURL: () => 'https://testextensionid.chromiumapp.org/',
+        // Google's web sign-in: answers on the redirect URL with the token in the fragment.
+        launchWebAuthFlow: async ({ url, interactive }) => {
+          const q = new URL(url).searchParams;
+          device.authCalls.push({ interactive, prompt: q.get('prompt'), client: q.get('client_id'), type: q.get('response_type') });
+          if (!device.signedIn) throw new Error('User interaction required.');
+          return `${q.get('redirect_uri')}#access_token=${drive.token}&token_type=Bearer&expires_in=3599&scope=${encodeURIComponent(q.get('scope'))}&state=${q.get('state')}`;
         },
-        removeCachedAuthToken: async () => {},
       },
     },
   };
@@ -220,7 +228,15 @@ test('two computers sync through Google Drive', async () => {
   assert.equal(offline.status, 'error');
   assert.match(offline.error, /internet/);
   drive.offline = false;
+  // The hour-long token runs out (Drive answers 401): renewed silently, no window.
+  A.authCalls.length = 0;
+  drive.token = 'renewed-token';
+  assert.equal((await sync.syncNow()).status, 'ok');
+  assert.deepEqual(A.authCalls.map((c) => [c.interactive, c.prompt]), [[false, 'none']]);
+  assert.deepEqual([A.authCalls[0].client, A.authCalls[0].type], ['test.apps.googleusercontent.com', 'token']);
+  // Google session gone too: sync pauses and asks the user to sign in again.
   A.signedIn = false;
+  drive.token = 'another-token';
   assert.equal((await sync.syncNow()).status, 'signed-out');
   A.signedIn = true;
   assert.equal((await sync.syncNow()).status, 'ok');

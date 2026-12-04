@@ -50,8 +50,11 @@ await writeFile(join(SITE, 'shim.js'), `(() => {
   window.chrome = {
     storage: { local: area('local', preload), session: area('session'), onChanged: { addListener: (l) => listeners.push(l) } },
     alarms: { create: async (n, o) => { window.__alarms[n] = o; }, clear: async (n) => { delete window.__alarms[n]; return true; } },
-    runtime: { id: 'test', getManifest: () => ({ version: '1.0.0' }), getURL: (p) => '/' + p, sendMessage: async () => { throw new Error('no service worker'); } },
-    identity: { getAuthToken: async () => ({ token: 'test-token' }), removeCachedAuthToken: async () => {} },
+    runtime: { id: 'test', getManifest: () => ({ version: '1.0.0', oauth2: { client_id: 'test.apps.googleusercontent.com' } }), getURL: (p) => '/' + p, sendMessage: async () => { throw new Error('no service worker'); } },
+    identity: {
+      getRedirectURL: () => 'https://testextensionid.chromiumapp.org/',
+      launchWebAuthFlow: async ({ url }) => { const q = new URL(url).searchParams; return q.get('redirect_uri') + '#access_token=test-token&expires_in=3599&scope=' + encodeURIComponent(q.get('scope')) + '&state=' + q.get('state'); },
+    },
     tabs: { create: (o) => { window.__opened = o.url; }, captureVisibleTab: async () => window.__capture },
   };
   window.close = () => { window.__closed = true; };
