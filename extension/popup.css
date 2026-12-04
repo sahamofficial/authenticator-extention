@@ -274,3 +274,31 @@ dialog h2 { text-transform: none; letter-spacing: 0; font-size: 15px; color: var
   transition: opacity .2s, transform .2s; max-width: 90%; text-align: center;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* "or" divider (setup) */
+.or { display: flex; align-items: center; gap: 10px; margin: 16px 0 12px; color: var(--muted); font-size: 12px; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+#setup-drive { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+
+/* Sync */
+.banner {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--primary-soft);
+  font-size: 12.5px;
+}
+.banner span { flex: 1; }
+.btn.small { padding: 5px 10px; font-size: 12.5px; }
+.sync-status { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; font-size: 13px; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.ok { background: #2f8a4e; }
+.dot.busy { background: var(--accent); }
+.dot.bad { background: var(--danger); }
+
+/* QR export */
+#qr-dialog { width: min(360px, 94vw); }
+#qr-image { display: block; width: 100%; max-width: 300px; margin: 0 auto; border-radius: 8px; border: 1px solid var(--border); background: #fff; }
+.qr-pager { align-items: center; justify-content: space-between; }
+
+/* PIN fields */
+input.pin { letter-spacing: .3em; font-size: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+input.pin::placeholder { letter-spacing: normal; font-size: 13px; }

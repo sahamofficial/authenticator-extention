@@ -12,7 +12,7 @@
 //   OtpType type = 6;         // 1 HOTP, 2 TOTP
 //   int64 counter = 7;
 // }
-import { base32Encode } from './base32.js';
+import { base32Encode, base32Decode } from './base32.js';
 import { makeAccount } from './otpauth.js';
 
 const ALGORITHMS = { 0: 'SHA1', 1: 'SHA1', 2: 'SHA256', 3: 'SHA512' };
@@ -130,4 +130,70 @@ export function parseMigrationUri(uri) {
     }
   }
   return { accounts, skipped, batchIndex, batchSize };
+}
+
+// ---------- encoder (export to Google Authenticator and compatible apps) ----------
+
+const ALGORITHM_CODES = { SHA1: 1, SHA256: 2, SHA512: 3 };
+const DIGIT_CODES = { 6: 1, 8: 2 };
+const utf8 = new TextEncoder();
+
+function varint(n) {
+  const out = [];
+  while (n > 127) {
+    out.push((n % 128) | 128);
+    n = Math.floor(n / 128);
+  }
+  out.push(n);
+  return out;
+}
+const fieldVarint = (field, value) => [...varint(field * 8), ...varint(value)];
+const fieldBytes = (field, bytes) => [...varint(field * 8 + 2), ...varint(bytes.length), ...bytes];
+
+/** The transfer format has no period field and only 6 or 8 digits. */
+export function fitsMigration(acc) {
+  return acc.digits in DIGIT_CODES && (acc.type === 'hotp' || acc.period === 30);
+}
+
+function encodeParams(acc) {
+  const name = acc.issuer && acc.label ? `${acc.issuer}:${acc.label}` : acc.label || acc.issuer;
+  const out = [
+    ...fieldBytes(1, [...base32Decode(acc.secret)]),
+    ...fieldBytes(2, [...utf8.encode(name)]),
+    ...fieldBytes(3, [...utf8.encode(acc.issuer || '')]),
+    ...fieldVarint(4, ALGORITHM_CODES[acc.algorithm]),
+    ...fieldVarint(5, DIGIT_CODES[acc.digits]),
+    ...fieldVarint(6, acc.type === 'hotp' ? 1 : 2),
+  ];
+  if (acc.type === 'hotp') out.push(...fieldVarint(7, acc.counter));
+  return out;
+}
+
+function bytesToBase64(bytes) {
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+/**
+ * Build otpauth-migration:// links, `perBatch` accounts per link (one QR code each).
+ * @returns {{uris: string[], unsupported: object[]}} accounts the format can't hold are returned separately.
+ */
+export function buildMigrationUris(accounts, perBatch = 10) {
+  const supported = accounts.filter(fitsMigration);
+  const unsupported = accounts.filter((a) => !fitsMigration(a));
+  const batches = [];
+  for (let i = 0; i < supported.length; i += perBatch) batches.push(supported.slice(i, i + perBatch));
+  const batchId = crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff;
+  const uris = batches.map((batch, index) => {
+    const bytes = [
+      ...batch.flatMap((acc) => fieldBytes(1, encodeParams(acc))),
+      ...fieldVarint(2, 1),
+      ...fieldVarint(3, batches.length),
+      ...fieldVarint(4, index),
+      ...fieldVarint(5, batchId),
+    ];
+    return `otpauth-migration://offline?data=${encodeURIComponent(bytesToBase64(bytes))}`;
+  });
+  return { uris, unsupported };
 }
