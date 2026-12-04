@@ -62,6 +62,9 @@ It is not used for advertising, not sold, not transferred to anyone else, and no
 - **activeTab**: when you click "Scan QR code on this page", the extension captures one image of the
   current tab to find the QR code. The image is processed in memory on your device and discarded.
 - **identity**: signs in to Google with your consent, only when you use Google Drive sync.
+- **Access to `<extension-id>.chromiumapp.org`** (optional, asked only in browsers that hide Chrome's
+  extension sign-in, such as Brave with "Allow Google login for extensions" off): lets Keyfort read the
+  address of its own Google sign-in tab to receive the sign-in, then close the tab. It reads nothing else.
 - **Camera** (asked only when you choose webcam scanning): video frames are processed on your device to
   read a QR code. Nothing is recorded or transmitted.
 

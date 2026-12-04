@@ -30,6 +30,9 @@
     "activeTab",
     "identity"
   ],
+  "optional_host_permissions": [
+    "https://*.chromiumapp.org/*"
+  ],
   "oauth2": {
     "client_id": "886859353163-p094acp91kuisdgrobbve3h6e1nldchb.apps.googleusercontent.com",
     "scopes": [

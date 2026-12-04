@@ -87,6 +87,7 @@ Generate two-factor authentication (TOTP/HOTP) codes from secrets the user adds,
 | `storage` | Saves the user's encrypted 2FA vault and settings locally, and keeps the unlock key in memory-only session storage while unlocked. |
 | `alarms` | Runs the auto-lock timer that clears the unlock key after the user-chosen inactivity period. |
 | `activeTab` | When the user clicks "Scan QR code on this page", captures the visible tab once to decode the 2FA QR code on it. The image is processed locally and discarded. |
+| `https://*.chromiumapp.org/*` (optional, requested at runtime) | Only in browsers that hide `chrome.identity` (e.g. Brave): Google sign-in then runs in a normal tab that Google redirects to the extension's own `<id>.chromiumapp.org` address; Keyfort reads that tab's URL to receive the sign-in token, then closes it. Nothing else is read. |
 | `identity` | Signs the user in to Google (only when they turn on Google Drive sync) to store an encrypted copy of their vault in the extension's private Drive app folder (`drive.appdata` scope) and keep it in sync between their computers. |
 
 **Remote code:** No, I am not using remote code. (All JavaScript, including jsQR and qrcode-generator, is in the package. Calls to the Google Drive API return data, not code.)

@@ -6,6 +6,7 @@ import { decodeQrFromBlob, decodeQrFromDataUrl, QrScanner } from './lib/qr.js';
 import { qrCanvas, canvasToPngBlob } from './lib/qrimage.js';
 import { canonical } from './lib/syncmodel.js';
 import * as sync from './lib/sync.js';
+import * as drive from './lib/drive.js';
 
 const $ = (id) => document.getElementById(id);
 const isFull = new URLSearchParams(location.search).has('full');
@@ -1347,8 +1348,29 @@ async function askDrivePin(connecting) {
 // init sets for ?full pages).
 const inTab = () => document.body.classList.contains('full');
 
-function connectDrive(button) {
+/**
+ * Browsers that hide chrome.identity (e.g. Brave with "Allow Google login for extensions" off) sign in
+ * through an ordinary tab, which needs a permission
+ * the user grants once. The dialog's button supplies the click the permission prompt requires.
+ */
+async function allowTabSignIn() {
+  if (!(await drive.needsTabPermission())) return true;
+  const ok = await ask({
+    title: 'Allow Google sign-in',
+    message:
+      "This browser doesn't have Chrome's built-in sign-in for extensions, so Keyfort signs in to Google in a normal tab instead.\n\nYour browser will ask to let Keyfort read that tab's address on " +
+      `${chrome.runtime.id}.chromiumapp.org, where Google sends you back after signing in. Keyfort only uses it to receive the sign-in, then closes the tab.`,
+    okLabel: 'Continue',
+  });
+  if (!ok) return false;
+  if (await drive.requestTabPermission()) return true;
+  toast('Google sign-in needs that permission in this browser', 4000);
+  return false;
+}
+
+async function connectDrive(button) {
   if (!inTab()) return openFullPage('connect-drive');
+  if (!(await allowTabSignIn())) return;
   return busy(button, 'Connecting…', async () => {
     try {
       const result = await sync.connect();
@@ -1388,6 +1410,7 @@ $('sync-now').addEventListener('click', (e) => {
 
 async function reconnectGoogle() {
   if (!inTab()) return openFullPage('reconnect-drive');
+  if (!(await allowTabSignIn())) return;
   try {
     await sync.signIn();
     const st = await sync.requestSync();
@@ -1431,8 +1454,9 @@ $('sync-disconnect').addEventListener('click', async (e) => {
   });
 });
 
-function restoreFromDrive(button) {
+async function restoreFromDrive(button) {
   if (!inTab()) return openFullPage('restore-drive');
+  if (!(await allowTabSignIn())) return;
   return busy(button, 'Connecting…', async () => {
     let remote;
     try {

@@ -76,6 +76,11 @@ Don't keep the published and the unpacked copy enabled at the same time, because
 
 Google's access tokens last an hour. Keyfort keeps them only in memory and renews them silently in the
 background. If Google needs the user again (for example, they signed out of Google), sync pauses and
-Keyfort shows a "Sign in" button. This works in Chrome and Microsoft Edge. Brave (and some other
-Chromium browsers) don't give extensions the `chrome.identity` API, so Drive sync can't sign in there;
-everything else in Keyfort still works.
+Keyfort shows a "Sign in" button.
+
+This works in Chrome, Edge and Brave. Some browsers hide the `chrome.identity` API from extensions
+(Brave does when **Allow Google login for extensions** is off in `brave://settings/extensions`). Keyfort
+then signs in through an ordinary tab instead. The first time, it asks for the optional permission to read
+that tab's address on `<extension-id>.chromiumapp.org`, where Google sends the user back. The silent
+hourly renewal then opens a background tab for a moment and closes it. Disconnecting gives the
+permission back.

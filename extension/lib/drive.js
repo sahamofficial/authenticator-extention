@@ -1,10 +1,16 @@
 // Google sign-in and the Drive "appDataFolder": a hidden folder only Keyfort can read or write.
 // Keyfort never sees the rest of the user's Drive. Only encrypted data is uploaded.
 //
-// Sign-in uses chrome.identity.launchWebAuthFlow: Google's normal web sign-in, which redirects to
-// https://<extension-id>.chromiumapp.org/. It needs an OAuth client of type "Web application" whose ID
-// is manifest.oauth2.client_id. Google's tokens last an hour; they are kept in memory-only session
-// storage and renewed silently (prompt=none) when they run out.
+// Sign-in is Google's normal web sign-in, which redirects to https://<extension-id>.chromiumapp.org/
+// with the token in the URL fragment. It needs an OAuth client of type "Web application" whose ID is
+// manifest.oauth2.client_id. Google's tokens last an hour; they are kept in memory-only session storage
+// and renewed silently (prompt=none) when they run out.
+//
+// Normally the sign-in runs through chrome.identity.launchWebAuthFlow. Some browsers hide
+// chrome.identity (Brave does when "Allow Google login for extensions" is off), so there it runs in an
+// ordinary tab: the redirect address doesn't exist, the tab
+// stops on an error page, and Keyfort reads the token from the tab's URL and closes it. Reading that
+// URL needs the optional host permission for the extension's own chromiumapp.org address.
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -20,6 +26,8 @@ const TRY_AGAIN = 'Google sign-in failed. Please try again.';
 
 function friendlyAuthError(message = '') {
   if (/did not approve|canceled|cancelled|closed|access_denied/i.test(message)) return 'Google sign-in was cancelled.';
+  if (/permission to finish/i.test(message)) return 'Keyfort needs your permission to finish Google sign-in in this browser.';
+  if (/timed out/i.test(message)) return 'Google sign-in took too long. Please try again.';
   if (/invalid_client|redirect_uri|unauthorized_client|client_id/i.test(message)) {
     return 'Google sign-in is not set up for this copy of Keyfort (OAuth client ID or redirect URI).';
   }
@@ -35,10 +43,68 @@ async function forgetToken() {
   await chrome.storage.session.remove(TOKEN_KEY);
 }
 
-async function webSignIn(interactive) {
-  if (!chrome.identity?.launchWebAuthFlow) {
-    throw new AuthError("This browser doesn't let extensions sign in to Google (Brave, for example, leaves this out). Use Google Chrome or Microsoft Edge for Drive sync.");
+const hasIdentity = () => Boolean(chrome.identity?.launchWebAuthFlow);
+const redirectUri = () => chrome.identity?.getRedirectURL?.() || `https://${chrome.runtime.id}.chromiumapp.org/`;
+const tabPermission = () => ({ origins: [`https://${chrome.runtime.id}.chromiumapp.org/*`] });
+
+/** True when sign-in has to use a tab (no chrome.identity) and the user hasn't allowed that yet. */
+export async function needsTabPermission() {
+  if (hasIdentity()) return false;
+  return !(await chrome.permissions.contains(tabPermission()));
+}
+
+/** Ask for the tab sign-in permission. Must run in response to a click. */
+export async function requestTabPermission() {
+  return chrome.permissions.request(tabPermission());
+}
+
+/** Sign in through an ordinary tab and return the URL Google redirected it to. */
+async function tabAuthFlow(url, interactive) {
+  if (!chrome.tabs?.create || !chrome.permissions) {
+    throw new Error("This browser doesn't let extensions sign in to Google.");
   }
+  if (!(await chrome.permissions.contains(tabPermission()))) throw new Error('permission to finish Google sign-in was not given');
+  const prefix = redirectUri();
+  const tab = await chrome.tabs.create({ url, active: interactive });
+  return new Promise((resolve, reject) => {
+    let finished = false;
+    const finish = (err, result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+      chrome.tabs.remove(tab.id).catch(() => {});
+      if (err) reject(err);
+      else resolve(result);
+    };
+    const onUpdated = (id, info, t) => {
+      const at = info.url || t?.url || '';
+      if (id === tab.id && at.startsWith(prefix)) finish(null, at);
+    };
+    const onRemoved = (id) => {
+      if (id === tab.id) finish(new Error('The sign-in tab was closed'));
+    };
+    // Silent renewal gets 15 seconds; a person signing in gets 10 minutes.
+    const timer = setTimeout(() => finish(new Error('Google sign-in timed out')), interactive ? 600000 : 15000);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
+  });
+}
+
+function authFlow(url, interactive) {
+  if (hasIdentity()) {
+    return chrome.identity.launchWebAuthFlow({
+      url,
+      interactive,
+      // Let Google's silent sign-in finish its redirects instead of giving up on the first page load.
+      ...(interactive ? {} : { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 15000 }),
+    });
+  }
+  return tabAuthFlow(url, interactive);
+}
+
+async function webSignIn(interactive) {
   const clientId = chrome.runtime.getManifest().oauth2?.client_id;
   if (!clientId || clientId.startsWith('YOUR_CLIENT_ID')) throw new AuthError(friendlyAuthError('client_id'));
   const state = crypto.randomUUID();
@@ -46,7 +112,7 @@ async function webSignIn(interactive) {
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: 'token',
-    redirect_uri: chrome.identity.getRedirectURL(),
+    redirect_uri: redirectUri(),
     scope: SCOPE,
     state,
     prompt: interactive ? 'select_account' : 'none',
@@ -55,12 +121,7 @@ async function webSignIn(interactive) {
 
   let redirect;
   try {
-    redirect = await chrome.identity.launchWebAuthFlow({
-      url: `${AUTH}?${params}`,
-      interactive,
-      // Let Google's silent sign-in finish its redirects instead of giving up on the first page load.
-      ...(interactive ? {} : { abortOnLoadForNonInteractive: false, timeoutMsForNonInteractive: 15000 }),
-    });
+    redirect = await authFlow(`${AUTH}?${params}`, interactive);
   } catch (err) {
     throw new AuthError(interactive ? friendlyAuthError(err.message) : SIGN_IN_AGAIN);
   }
@@ -177,6 +238,7 @@ export async function signOut() {
     }
   }
   await forgetToken();
+  if (!hasIdentity()) await chrome.permissions?.remove(tabPermission()).catch(() => {});
   if (!token) return;
   try {
     await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: 'POST' });

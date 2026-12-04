@@ -295,3 +295,68 @@ test('PIN vaults: wrong PINs slow down, old password vaults switch to a PIN', as
   await vault.lock();
   assert.deepEqual(names((await vault.unlock('2468')).accounts), ['Legacy']);
 });
+
+test('browsers without chrome.identity (Brave) sign in through a tab', async () => {
+  const vault = await import('../extension/lib/vault.js');
+  const sync = await import('../extension/lib/sync.js');
+  const drive = await import('../extension/lib/drive.js');
+  const fakeDrive = createFakeDrive();
+  globalThis.fetch = fakeDrive.fetch;
+  const brave = fakeChrome(fakeDrive);
+  delete brave.chrome.identity;
+  brave.chrome.runtime.id = 'hafdedhofmdejpocnikidjkfalldjmna';
+  const listeners = { updated: [], removed: [] };
+  const tabs = [];
+  let granted = false;
+  let userClosesTab = false;
+  brave.chrome.permissions = {
+    contains: async ({ origins }) => granted && origins[0] === 'https://hafdedhofmdejpocnikidjkfalldjmna.chromiumapp.org/*',
+    request: async () => (granted = true),
+    remove: async () => !(granted = false),
+  };
+  brave.chrome.tabs = {
+    onUpdated: { addListener: (f) => listeners.updated.push(f), removeListener: (f) => (listeners.updated = listeners.updated.filter((g) => g !== f)) },
+    onRemoved: { addListener: (f) => listeners.removed.push(f), removeListener: (f) => (listeners.removed = listeners.removed.filter((g) => g !== f)) },
+    remove: async (id) => { tabs.find((t) => t.id === id).open = false; },
+    create: async ({ url, active }) => {
+      const tab = { id: tabs.length + 1, url, active, open: true };
+      tabs.push(tab);
+      const q = new URL(url).searchParams;
+      setTimeout(() => {
+        if (userClosesTab) return listeners.removed.forEach((f) => f(tab.id));
+        // Google redirects to the (non-existent) chromiumapp.org address; the browser reports the URL.
+        const at = `${q.get('redirect_uri')}#access_token=${fakeDrive.token}&expires_in=3599&scope=${encodeURIComponent(q.get('scope'))}&state=${q.get('state')}`;
+        listeners.updated.forEach((f) => f(tab.id, { url: at }, { ...tab, url: at }));
+      }, 5);
+      return tab;
+    },
+  };
+  globalThis.chrome = brave.chrome;
+
+  assert.equal(await drive.needsTabPermission(), true);
+  await assert.rejects(drive.getToken(true), /needs your permission/);
+  await drive.requestTabPermission();
+  assert.equal(await drive.needsTabPermission(), false);
+
+  const key = await vault.createVault('1357');
+  await vault.saveAccounts(key, [acc('Brave', SECRETS[0])]);
+  assert.equal(await sync.connect(), 'uploaded');
+  const signIn = tabs[0];
+  assert.equal(new URL(signIn.url).searchParams.get('redirect_uri'), 'https://hafdedhofmdejpocnikidjkfalldjmna.chromiumapp.org/');
+  assert.deepEqual([signIn.active, signIn.open], [true, false], 'visible sign-in tab, closed afterwards');
+  assert.equal(listeners.updated.length + listeners.removed.length, 0, 'listeners cleaned up');
+
+  // Token runs out: renewed in a background tab with prompt=none.
+  fakeDrive.token = 'renewed';
+  assert.equal((await sync.syncNow()).status, 'ok');
+  const renew = tabs.at(-1);
+  assert.deepEqual([renew.active, renew.open, new URL(renew.url).searchParams.get('prompt')], [false, false, 'none']);
+
+  // Closing the sign-in tab cancels.
+  userClosesTab = true;
+  await assert.rejects(drive.getToken(true), /cancelled/);
+  userClosesTab = false;
+
+  await sync.disconnect();
+  assert.equal(granted, false, 'disconnect gives the permission back');
+});
