@@ -1,12 +1,15 @@
 import * as vault from './lib/vault.js';
 import { codeForAccount, secondsRemaining, clearKeyCache } from './lib/totp.js';
 import { makeAccount, parseOtpauthUri, buildOtpauthUri } from './lib/otpauth.js';
-import { isMigrationUri, parseMigrationUri } from './lib/migration.js';
+import { isMigrationUri, parseMigrationUri, buildMigrationUris } from './lib/migration.js';
 import { decodeQrFromBlob, decodeQrFromDataUrl, QrScanner } from './lib/qr.js';
+import { qrCanvas, canvasToPngBlob } from './lib/qrimage.js';
+import { canonical } from './lib/syncmodel.js';
+import * as sync from './lib/sync.js';
 
 const $ = (id) => document.getElementById(id);
 const isFull = new URLSearchParams(location.search).has('full');
-const MIN_PASSWORD = 8;
+const MIN_PASSWORD = 8; // backup files only
 const VIEWS = ['setup', 'unlock', 'main', 'add', 'camera', 'edit', 'settings'];
 const RING_CIRC = 2 * Math.PI * 10;
 
@@ -82,6 +85,15 @@ async function busy(button, label, fn) {
   }
 }
 
+const PIN_INPUT = { placeholder: 'PIN', inputMode: 'numeric', maxLength: 8, pin: true };
+
+function pinProblem(pin, confirm) {
+  if (!vault.PIN_PATTERN.test(pin)) return 'Use 4 to 8 digits';
+  if (pin !== confirm) return "The PINs don't match";
+  return '';
+}
+
+// Backup files keep a password: they can be copied anywhere, where a short PIN would be easy to guess.
 function passwordProblem(password, confirm) {
   if (password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters`;
   if (password !== confirm) return "The passwords don't match";
@@ -119,7 +131,8 @@ function download(filename, text, type) {
 }
 
 function today() {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /** Open this page in a full browser tab (needed for file pickers and the webcam). */
@@ -130,7 +143,7 @@ function openFullPage(route) {
 
 // ---------- dialog ----------
 
-function ask({ title, message = '', inputs = [], okLabel = 'OK', danger = false, cancel = true, validate }) {
+function ask({ title, message = '', inputs = [], okLabel = 'OK', cancelLabel = 'Cancel', danger = false, cancel = true, validate }) {
   const dlg = $('dialog');
   const form = $('dialog-form');
   const ok = $('dialog-ok');
@@ -144,6 +157,9 @@ function ask({ title, message = '', inputs = [], okLabel = 'OK', danger = false,
   const fields = inputs.map((spec) => {
     const input = el('input');
     input.type = spec.type || 'password';
+    if (spec.inputMode) input.inputMode = spec.inputMode;
+    if (spec.maxLength) input.maxLength = spec.maxLength;
+    if (spec.pin) input.classList.add('pin');
     input.placeholder = spec.placeholder || '';
     input.autocomplete = 'off';
     input.setAttribute('aria-label', spec.placeholder || title);
@@ -155,6 +171,7 @@ function ask({ title, message = '', inputs = [], okLabel = 'OK', danger = false,
   ok.classList.toggle('danger', danger);
   ok.classList.toggle('primary', !danger);
   cancelBtn.hidden = !cancel;
+  cancelBtn.textContent = cancelLabel;
 
   return new Promise((resolve) => {
     const finish = (value) => {
@@ -198,8 +215,8 @@ function show(name) {
   if (state.view === 'camera' && name !== 'camera') stopCamera();
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== name;
   state.view = name;
-  if (name === 'setup') $('setup-password').focus();
-  if (name === 'unlock') $('unlock-password').focus();
+  if (name === 'setup') $('setup-pin').focus();
+  if (name === 'unlock') $('unlock-pin').focus();
   if (name === 'main' && state.accounts.length) $('search').focus();
 }
 
@@ -217,25 +234,65 @@ async function onUnlocked() {
   }
   renderList();
   startTicking();
+  syncInBackground();
   const route = state.pendingRoute;
   state.pendingRoute = '';
   if (isFull) history.replaceState(null, '', location.pathname + location.search);
   if (route === 'scan') openAdd('scan');
   else if (route === 'camera') startCamera();
   else if (route === 'restore') openSettings().then(() => toast('Choose “Restore from a backup file”', 3500));
+  else if (route === 'connect-drive') openSettings().then(() => connectDrive($('sync-connect')));
+  else if (route === 'reconnect-drive') openSettings().then(reconnectGoogle);
   else show('main');
 }
 
 function lockUi() {
+  closeQr();
   state.key = null;
   state.accounts = [];
   clearKeyCache();
   stopTicking();
   state.rows.clear();
   $('account-list').replaceChildren();
-  $('unlock-password').value = '';
+  $('unlock-pin').value = '';
   setError('unlock-error', '');
+  refreshUnlockView();
   show('unlock');
+}
+
+/** Vaults from before PINs unlock once with their old password, then switch to a PIN. */
+async function refreshUnlockView() {
+  const pin = await vault.usesPin();
+  $('unlock-label').textContent = pin ? 'PIN' : 'Password';
+  $('unlock-intro').textContent = pin
+    ? 'Enter your PIN to see your codes.'
+    : 'Keyfort now uses a PIN. Enter your old password one last time, then choose a PIN.';
+  $('unlock-pin').inputMode = pin ? 'numeric' : 'text';
+  $('unlock-pin').classList.toggle('pin', pin);
+  $('forgot-pin').textContent = pin ? 'Forgot PIN?' : 'Forgot password?';
+}
+
+async function choosePin() {
+  // Not optional: keep asking until a PIN is set (Esc closes the dialog, so ask again).
+  let done = false;
+  while (!done) {
+    done = Boolean(
+      await ask({
+        title: 'Choose a PIN',
+        message: 'Keyfort now unlocks with a PIN instead of a password. Choose a PIN of 4 to 8 digits. There is no way to recover a forgotten PIN.',
+        inputs: [PIN_INPUT, { ...PIN_INPUT, placeholder: 'Confirm PIN' }],
+        okLabel: 'Set PIN',
+        cancel: false,
+        validate: async ([pin, confirm]) => {
+          const problem = pinProblem(pin, confirm);
+          if (problem) return problem;
+          state.key = await vault.setPin(state.key, pin);
+          return '';
+        },
+      }),
+    );
+  }
+  toast('PIN set. Use it to unlock Keyfort from now on.', 3500);
 }
 
 async function lockNow() {
@@ -243,10 +300,21 @@ async function lockNow() {
   lockUi();
 }
 
+const listKey = (list) => canonical(list.map(({ updatedAt, ...acc }) => acc));
+
 // Saves run one after another, so a quick burst of moves can't land out of order.
 let saveChain = Promise.resolve();
 function persist() {
-  const run = saveChain.then(() => vault.saveAccounts(state.key, state.accounts));
+  const run = saveChain.then(async () => {
+    const sent = listKey(state.accounts);
+    const saved = await vault.saveAccounts(state.key, state.accounts);
+    // The stored list can hold changes synced in meanwhile; show them unless the user moved on.
+    if (listKey(state.accounts) === sent && listKey(saved) !== sent) {
+      state.accounts = saved;
+      renderList();
+    }
+    syncInBackground();
+  });
   saveChain = run.catch(() => {});
   return run;
 }
@@ -255,28 +323,30 @@ function persist() {
 
 $('setup-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const pw = $('setup-password').value;
-  const problem = passwordProblem(pw, $('setup-confirm').value);
+  const pin = $('setup-pin').value;
+  const problem = pinProblem(pin, $('setup-confirm').value);
   if (problem) return setError('setup-error', problem);
   setError('setup-error', '');
   await busy(e.target.querySelector('[type=submit]'), 'Creating…', async () => {
-    state.key = await vault.createVault(pw);
+    state.key = await vault.createVault(pin);
     state.accounts = [];
   });
-  $('setup-password').value = '';
+  $('setup-pin').value = '';
   $('setup-confirm').value = '';
   await onUnlocked();
 });
 
 $('unlock-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const input = $('unlock-password');
-  if (!input.value) return setError('unlock-error', 'Enter your password');
+  const input = $('unlock-pin');
+  if (!input.value) return setError('unlock-error', `Enter your ${$('unlock-label').textContent}`);
+  let needsPin = false;
   try {
     await busy(e.target.querySelector('[type=submit]'), 'Unlocking…', async () => {
-      const { key, accounts } = await vault.unlock(input.value);
-      state.key = key;
-      state.accounts = accounts;
+      const result = await vault.unlock(input.value);
+      state.key = result.key;
+      state.accounts = result.accounts;
+      needsPin = result.needsPin;
     });
   } catch (err) {
     setError('unlock-error', err.message);
@@ -285,6 +355,7 @@ $('unlock-form').addEventListener('submit', async (e) => {
   }
   input.value = '';
   setError('unlock-error', '');
+  if (needsPin) await choosePin();
   await onUnlocked();
 });
 
@@ -299,13 +370,14 @@ async function confirmErase() {
     validate: ([t]) => (t.trim().toUpperCase() === 'ERASE' ? '' : 'Type ERASE to confirm'),
   });
   if (!answer) return;
+  if ((await sync.getState()).enabled) await sync.disconnect().catch(() => {});
   await vault.resetVault();
   lockUi();
   show('setup');
   toast('All data erased');
 }
 
-$('forgot-password').addEventListener('click', confirmErase);
+$('forgot-pin').addEventListener('click', confirmErase);
 
 // ---------- code list ----------
 
@@ -973,7 +1045,7 @@ async function openSettings() {
   const settings = await vault.getSettings();
   $('s-autolock').value = String(settings.autoLockMinutes);
   for (const id of ['p-current', 'p-new', 'p-confirm']) $(id).value = '';
-  setError('password-error', '');
+  setError('pin-error', '');
   show('settings');
 }
 
@@ -983,20 +1055,21 @@ $('s-autolock').addEventListener('change', async () => {
   toast('Auto-lock updated');
 });
 
-$('password-form').addEventListener('submit', async (e) => {
+$('pin-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const problem = passwordProblem($('p-new').value, $('p-confirm').value);
-  if (problem) return setError('password-error', problem);
+  const problem = pinProblem($('p-new').value, $('p-confirm').value);
+  if (problem) return setError('pin-error', problem);
   try {
     await busy(e.target.querySelector('[type=submit]'), 'Changing…', async () => {
-      state.key = await vault.changePassword($('p-current').value, $('p-new').value);
+      state.key = await vault.changePin($('p-current').value, $('p-new').value);
     });
   } catch (err) {
-    return setError('password-error', err.message === 'Wrong password' ? 'Your current password is incorrect' : err.message);
+    return setError('pin-error', err.message === 'Wrong PIN' ? 'Your current PIN is incorrect' : err.message);
   }
   for (const id of ['p-current', 'p-new', 'p-confirm']) $(id).value = '';
-  setError('password-error', '');
-  toast('Password changed');
+  setError('pin-error', '');
+  toast('PIN changed');
+  syncInBackground();
 });
 
 $('backup-export').addEventListener('click', async (e) => {
@@ -1004,7 +1077,7 @@ $('backup-export').addEventListener('click', async (e) => {
   const button = e.currentTarget;
   const answer = await ask({
     title: 'Export encrypted backup',
-    message: "Choose a password for the backup file. You'll need it to restore. It can be the same as your vault password.",
+    message: "Choose a password of at least 8 characters for the backup file. You'll need it to restore. Backup files can be copied anywhere, so they use a password rather than your PIN.",
     inputs: [{ placeholder: 'Backup password' }, { placeholder: 'Confirm backup password' }],
     okLabel: 'Export',
     validate: ([a, b]) => passwordProblem(a, b),
@@ -1034,7 +1107,7 @@ $('backup-input').addEventListener('change', async (e) => {
     /* not JSON: try plain otpauth links below */
   }
   try {
-    if (backup?.format === vault.BACKUP_FORMAT) {
+    if (vault.isBackup(backup)) {
       let restored = null;
       const answer = await ask({
         title: 'Restore backup',
@@ -1082,6 +1155,320 @@ $('export-plain').addEventListener('click', async () => {
 
 $('reset-vault').addEventListener('click', confirmErase);
 
+// ---------- QR export ----------
+
+const qr = { items: [], index: 0, canvas: null };
+
+function slug(text) {
+  return String(text).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'account';
+}
+
+function renderQr() {
+  const item = qr.items[qr.index];
+  qr.canvas = qrCanvas(item.text, item.caption, { ecc: item.ecc });
+  $('qr-image').src = qr.canvas.toDataURL('image/png');
+  $('qr-image').alt = item.caption.join(', ');
+  $('qr-page').textContent = `QR code ${qr.index + 1} of ${qr.items.length}`;
+  $('qr-prev').disabled = qr.index === 0;
+  $('qr-next').disabled = qr.index === qr.items.length - 1;
+}
+
+function showQr({ title, hint, items }) {
+  qr.items = items;
+  qr.index = 0;
+  $('qr-title').textContent = title;
+  $('qr-hint').textContent = hint;
+  $('qr-pager').hidden = items.length < 2;
+  $('qr-download-all').hidden = items.length < 2;
+  renderQr();
+  $('qr-dialog').showModal();
+  $('qr-download').focus();
+}
+
+function closeQr() {
+  // Drop the images: they contain secret keys.
+  qr.items = [];
+  qr.canvas = null;
+  $('qr-image').removeAttribute('src');
+  if ($('qr-dialog').open) $('qr-dialog').close();
+}
+
+async function downloadQr(index) {
+  const item = qr.items[index];
+  const canvas = index === qr.index ? qr.canvas : qrCanvas(item.text, item.caption, { ecc: item.ecc });
+  download(item.filename, await canvasToPngBlob(canvas), 'image/png');
+}
+
+$('qr-prev').addEventListener('click', () => {
+  qr.index = Math.max(0, qr.index - 1);
+  renderQr();
+});
+$('qr-next').addEventListener('click', () => {
+  qr.index = Math.min(qr.items.length - 1, qr.index + 1);
+  renderQr();
+});
+$('qr-close').addEventListener('click', closeQr);
+$('qr-dialog').addEventListener('close', closeQr);
+$('qr-download').addEventListener('click', () => downloadQr(qr.index));
+$('qr-download-all').addEventListener('click', async () => {
+  for (let i = 0; i < qr.items.length; i++) {
+    await downloadQr(i);
+    await new Promise((r) => setTimeout(r, 250)); // Chrome drops downloads started too quickly
+  }
+  toast(`Downloaded ${qr.items.length} images`);
+});
+
+$('e-show-qr').addEventListener('click', () => {
+  const acc = editingAccount();
+  if (!acc) return;
+  showQr({
+    title: displayName(acc),
+    hint: 'Scan this with any authenticator app to add the account there. Anyone with this code can generate your codes, so delete downloaded copies once you have used them.',
+    items: [
+      {
+        text: buildOtpauthUri(acc),
+        caption: [acc.issuer || acc.label, acc.issuer ? acc.label : ''].filter(Boolean),
+        filename: `keyfort-qr-${slug(displayName(acc))}.png`,
+        ecc: 'M',
+      },
+    ],
+  });
+});
+
+$('export-qr').addEventListener('click', async () => {
+  if (!state.accounts.length) return toast('There are no accounts to export yet');
+  const ok = await ask({
+    title: 'Export as QR codes?',
+    message:
+      'The QR codes contain every secret key. Anyone who sees or gets the images can generate your codes. Only show them to your own phone, and delete downloaded images after importing them.',
+    okLabel: 'Show QR codes',
+    danger: true,
+  });
+  if (!ok) return;
+  const { uris, unsupported } = buildMigrationUris(state.accounts);
+  const unsupportedNote = unsupported.length
+    ? `\n\nNot included (Google Authenticator's format can't hold their settings): ${unsupported.map(displayName).join(', ')}. Use “Show QR code” on each account's edit screen instead.`
+    : '';
+  if (!uris.length) {
+    return ask({ title: 'Nothing to export', message: unsupportedNote.trim(), cancel: false });
+  }
+  const count = state.accounts.length - unsupported.length;
+  showQr({
+    title: `Export ${count} account${count === 1 ? '' : 's'}`,
+    hint:
+      `In Google Authenticator choose Transfer accounts → Import accounts and scan ${uris.length > 1 ? 'each code in turn' : 'this code'}. Other apps that import Google Authenticator exports work too.` +
+      unsupportedNote,
+    items: uris.map((text, i) => ({
+      text,
+      caption: ['Keyfort export', uris.length > 1 ? `QR code ${i + 1} of ${uris.length}` : today()],
+      filename: `keyfort-transfer-${today()}${uris.length > 1 ? `-${i + 1}-of-${uris.length}` : ''}.png`,
+      ecc: 'L',
+    })),
+  });
+});
+
+// ---------- Google Drive sync ----------
+
+function timeAgo(ms) {
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 45) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} minute${m === 1 ? '' : 's'} ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`;
+  return new Date(ms).toLocaleDateString();
+}
+
+let syncView = { enabled: false };
+function renderSync(st = { enabled: false }) {
+  syncView = st || { enabled: false };
+  const on = Boolean(syncView.enabled);
+  $('sync-off').hidden = on;
+  $('sync-on').hidden = !on;
+  const status = syncView.status;
+  let text = 'Turning on…';
+  let dot = 'busy';
+  if (status === 'ok') {
+    text = syncView.lastSync ? `Synced ${timeAgo(syncView.lastSync)}` : 'Synced';
+    dot = 'ok';
+  } else if (status === 'error') {
+    text = `Last sync failed: ${syncView.error}`;
+    dot = 'bad';
+  } else if (status === 'needs-pin') {
+    text = 'Paused: enter the PIN from your other computer';
+    dot = 'bad';
+  } else if (status === 'signed-out') {
+    text = 'Paused: sign in to Google again';
+    dot = 'bad';
+  }
+  $('sync-text').textContent = text;
+  $('sync-dot').className = `dot ${dot}`;
+  $('sync-account').textContent = syncView.email ? `Google account: ${syncView.email}` : '';
+
+  const banner = on && (status === 'needs-pin' || status === 'signed-out');
+  $('sync-banner').hidden = !banner;
+  if (banner) {
+    $('sync-banner-text').textContent =
+      status === 'needs-pin' ? 'Sync paused: your Keyfort PIN was changed on another computer.' : 'Sync paused: Google sign-in expired.';
+    $('sync-banner-btn').textContent = status === 'needs-pin' ? 'Enter PIN' : 'Sign in';
+  }
+}
+
+function syncInBackground() {
+  if (!state.key || !syncView.enabled) return;
+  sync.requestSync().catch((err) => console.warn('sync failed', err));
+}
+
+/** Ask for the PIN of the copy in Drive and merge it in. Returns true if done. */
+async function askDrivePin(connecting) {
+  const answer = await ask({
+    title: connecting ? 'Keyfort is already in this Google Drive' : 'Enter your Keyfort PIN',
+    message: connecting
+      ? 'Enter the Keyfort PIN you use on your other computer. Its accounts will be merged with the ones here, and this computer will use that PIN from now on.'
+      : 'Your Keyfort PIN was changed on another computer. Enter the new PIN to keep syncing. This computer will use it from now on.',
+    inputs: [{ ...PIN_INPUT, placeholder: 'PIN from your other computer' }],
+    okLabel: connecting ? 'Merge and sync' : 'Continue',
+    validate: async ([pw]) => {
+      if (!pw) return 'Enter the PIN';
+      const result = await sync.joinWithPin(state.key, pw);
+      if (result) {
+        state.key = result.key;
+        state.accounts = result.accounts;
+        renderList();
+      }
+      return '';
+    },
+  });
+  return Boolean(answer);
+}
+
+// Google's sign-in window takes focus, and Chrome closes the toolbar popup when it loses focus, which
+// would cut the flow off halfway. So sign-in steps run in a full tab (checked via the body class, which
+// init sets for ?full pages).
+const inTab = () => document.body.classList.contains('full');
+
+function connectDrive(button) {
+  if (!inTab()) return openFullPage('connect-drive');
+  return busy(button, 'Connecting…', async () => {
+    try {
+      const result = await sync.connect();
+      if (result !== 'needs-pin') return toast(result === 'uploaded' ? 'Google Drive sync is on' : 'Synced with Google Drive', 3000);
+      if (await askDrivePin(true)) return toast('Merged and synced with Google Drive', 3000);
+      const replace = await ask({
+        title: 'Replace the copy in Google Drive?',
+        message:
+          "If you've forgotten the other computer's PIN, you can replace the copy in Google Drive with this computer's accounts. The accounts stored in Drive will be lost.",
+        okLabel: 'Replace Drive copy',
+        cancelLabel: "Don't connect",
+        danger: true,
+      });
+      if (replace) {
+        await sync.replaceRemote();
+        toast('Google Drive sync is on', 3000);
+      } else {
+        await sync.disconnect();
+      }
+    } catch (err) {
+      toast(err.message, 5000);
+    }
+  });
+}
+
+$('sync-connect').addEventListener('click', (e) => connectDrive(e.currentTarget));
+
+$('sync-now').addEventListener('click', (e) => {
+  busy(e.currentTarget, 'Syncing…', async () => {
+    const st = await sync.requestSync();
+    if (st.status === 'ok') toast('Synced');
+    else if (st.status === 'needs-pin') await askDrivePin(false);
+    else if (st.status === 'signed-out') await reconnectGoogle();
+    else toast(st.error || 'Sync failed', 5000);
+  });
+});
+
+async function reconnectGoogle() {
+  if (!inTab()) return openFullPage('reconnect-drive');
+  try {
+    await sync.signIn();
+    const st = await sync.requestSync();
+    toast(st.status === 'ok' ? 'Synced' : st.error || 'Sync failed', 3500);
+  } catch (err) {
+    toast(err.message, 5000);
+  }
+}
+
+$('sync-banner-btn').addEventListener('click', async () => {
+  if (syncView.status === 'needs-pin') {
+    if (await askDrivePin(false)) toast('Synced with Google Drive');
+  } else {
+    await reconnectGoogle();
+  }
+});
+
+$('sync-disconnect').addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  const ok = await ask({
+    title: 'Disconnect Google Drive?',
+    message: 'Sync stops on this computer and Keyfort loses access to your Google account. Your accounts stay on this computer.',
+    okLabel: 'Disconnect',
+  });
+  if (!ok) return;
+  const remove = await ask({
+    title: 'Delete the copy in Google Drive?',
+    message:
+      'Keyfort keeps an encrypted copy of your vault in a hidden folder of your Google Drive. Delete it if you no longer sync any computer. Other computers still connected will upload theirs again.',
+    okLabel: 'Delete it',
+    cancelLabel: 'Keep it',
+    danger: true,
+  });
+  await busy(button, 'Disconnecting…', async () => {
+    try {
+      await sync.disconnect({ deleteRemote: Boolean(remove) });
+      toast(remove ? 'Disconnected and deleted the Drive copy' : 'Disconnected from Google Drive', 3000);
+    } catch (err) {
+      toast(err.message, 5000);
+    }
+  });
+});
+
+function restoreFromDrive(button) {
+  if (!inTab()) return openFullPage('restore-drive');
+  return busy(button, 'Connecting…', async () => {
+    let remote;
+    try {
+      remote = await sync.findRemoteForRestore();
+    } catch (err) {
+      return toast(err.message, 5000);
+    }
+    if (!remote) {
+      await sync.disconnect().catch(() => {});
+      return ask({
+        title: 'Nothing to restore',
+        message: 'This Google account has no Keyfort data. Create a vault here, then turn on Google Drive sync in Settings.',
+        cancel: false,
+      });
+    }
+    const answer = await ask({
+      title: 'Restore from Google Drive',
+      message: `Found your encrypted Keyfort vault${remote.email ? ` in ${remote.email}` : ''}. Enter the PIN you use for Keyfort on your other computer.`,
+      inputs: [{ ...PIN_INPUT, placeholder: 'Keyfort PIN' }],
+      okLabel: 'Restore',
+      validate: async ([pw]) => {
+        if (!pw) return 'Enter the PIN';
+        const result = await sync.restoreFromRemote(remote, pw);
+        state.key = result.key;
+        state.accounts = result.accounts;
+        return '';
+      },
+    });
+    if (!answer) return;
+    await onUnlocked();
+    toast(`Restored ${state.accounts.length} account${state.accounts.length === 1 ? '' : 's'} · sync is on`, 3500);
+  });
+}
+
+$('setup-drive').addEventListener('click', (e) => restoreFromDrive(e.currentTarget));
+
 // ---------- activity, cross-tab sync, startup ----------
 
 let lastTouch = 0;
@@ -1101,6 +1488,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
     lockUi();
     return;
   }
+  if (area === 'local' && changes.sync) renderSync(changes.sync.newValue);
   if (area !== 'local' || !changes.vault) return;
   const next = changes.vault.newValue;
   if (!next) {
@@ -1115,7 +1503,7 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
       state.accounts = await vault.loadAccounts(state.key);
       renderList();
     } catch {
-      lockUi(); // the password was changed in another window
+      lockUi(); // the PIN was changed in another window
     }
   }
 });
@@ -1124,8 +1512,18 @@ async function init() {
   if (isFull) document.body.classList.add('full');
   applyLayout((await vault.getSettings()).layout);
   $('version').textContent = `Keyfort ${chrome.runtime.getManifest().version}`;
-  if (!(await vault.hasVault())) return show('setup');
+  renderSync(await sync.getState());
+  if (!(await vault.hasVault())) {
+    show('setup');
+    if (state.pendingRoute === 'restore-drive') {
+      state.pendingRoute = '';
+      history.replaceState(null, '', location.pathname + location.search);
+      restoreFromDrive($('setup-drive'));
+    }
+    return;
+  }
   const key = await vault.getUnlockedKey();
+  await refreshUnlockView();
   if (!key) return show('unlock');
   try {
     state.accounts = await vault.loadAccounts(key);

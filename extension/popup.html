@@ -17,19 +17,27 @@
     <div class="hero">
       <img src="icons/icon128.png" alt="" width="64" height="64">
       <h1>Welcome to Keyfort</h1>
-      <p>Your two-factor codes are encrypted with a password that never leaves this device.</p>
+      <p>Your two-factor codes are encrypted with a PIN that never leaves this device.</p>
     </div>
     <form id="setup-form" class="stack" novalidate>
-      <label>Create a password
-        <input type="password" id="setup-password" autocomplete="new-password">
+      <label>Create a PIN (4 to 8 digits)
+        <input type="password" id="setup-pin" class="pin" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">
       </label>
-      <label>Confirm password
-        <input type="password" id="setup-confirm" autocomplete="new-password">
+      <label>Confirm PIN
+        <input type="password" id="setup-confirm" class="pin" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off">
       </label>
-      <p class="hint warn">There is no way to recover a forgotten password. Export a backup once you've added your accounts.</p>
+      <p class="hint warn">There is no way to recover a forgotten PIN. Export a backup once you've added your accounts.</p>
       <p class="error" id="setup-error" role="alert"></p>
       <button type="submit" class="btn primary">Create vault</button>
     </form>
+    <div class="or"><span>or</span></div>
+    <div class="stack">
+      <button type="button" class="btn" id="setup-drive">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.3 12.5 3.5 3.5 0 0 0 6.5 19Z"/><path d="M12 12v6M9.5 15.5 12 18l2.5-2.5"/></svg>
+        Restore from Google Drive
+      </button>
+      <p class="hint center">Already use Keyfort with Drive sync on another computer? Sign in to bring your accounts here.</p>
+    </div>
   </section>
 
   <!-- Locked -->
@@ -37,15 +45,15 @@
     <div class="hero">
       <img src="icons/icon128.png" alt="" width="64" height="64">
       <h1>Keyfort is locked</h1>
-      <p>Enter your password to see your codes.</p>
+      <p id="unlock-intro">Enter your PIN to see your codes.</p>
     </div>
     <form id="unlock-form" class="stack" novalidate>
-      <label>Password
-        <input type="password" id="unlock-password" autocomplete="current-password">
+      <label><span id="unlock-label">PIN</span>
+        <input type="password" id="unlock-pin" class="pin" inputmode="numeric" autocomplete="off">
       </label>
       <p class="error" id="unlock-error" role="alert"></p>
       <button type="submit" class="btn primary">Unlock</button>
-      <button type="button" class="link-btn" id="forgot-password">Forgot password?</button>
+      <button type="button" class="link-btn" id="forgot-pin">Forgot PIN?</button>
     </form>
   </section>
 
@@ -70,6 +78,10 @@
         </button>
       </div>
     </header>
+    <div id="sync-banner" class="banner" role="status" hidden>
+      <span id="sync-banner-text"></span>
+      <button type="button" class="btn small" id="sync-banner-btn"></button>
+    </div>
     <div class="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input type="search" id="search" placeholder="Search accounts" aria-label="Search accounts" autocomplete="off">
@@ -195,11 +207,12 @@
     </form>
     <div class="card">
       <h2>Secret key</h2>
-      <p class="hint">Only reveal the secret key to move this account to another app.</p>
+      <p class="hint">Only reveal the secret key or QR code to move this account to another app.</p>
       <code id="e-secret" class="secret" hidden></code>
       <div class="row">
         <button type="button" class="btn" id="e-show-secret">Show secret key</button>
         <button type="button" class="btn" id="e-copy-link" hidden>Copy otpauth link</button>
+        <button type="button" class="btn" id="e-show-qr">Show QR code</button>
       </div>
     </div>
     <button type="button" class="btn danger" id="edit-delete">Delete account</button>
@@ -245,20 +258,37 @@
       </label>
     </div>
 
-    <form class="card stack" id="password-form" novalidate>
-      <h2>Change password</h2>
-      <label>Current password <input type="password" id="p-current" autocomplete="current-password"></label>
-      <label>New password <input type="password" id="p-new" autocomplete="new-password"></label>
-      <label>Confirm new password <input type="password" id="p-confirm" autocomplete="new-password"></label>
-      <p class="error" id="password-error" role="alert"></p>
-      <button type="submit" class="btn">Change password</button>
+    <form class="card stack" id="pin-form" novalidate>
+      <h2>Change PIN</h2>
+      <label>Current PIN <input type="password" id="p-current" class="pin" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off"></label>
+      <label>New PIN (4 to 8 digits) <input type="password" id="p-new" class="pin" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off"></label>
+      <label>Confirm new PIN <input type="password" id="p-confirm" class="pin" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off"></label>
+      <p class="error" id="pin-error" role="alert"></p>
+      <button type="submit" class="btn">Change PIN</button>
     </form>
+
+    <div class="card stack" id="sync-card">
+      <h2>Google Drive sync</h2>
+      <div class="stack" id="sync-off">
+        <p class="hint">Keep an encrypted copy of your vault in your Google Drive and use the same accounts on all your computers. Google only receives encrypted data; your PIN never leaves this computer.</p>
+        <button type="button" class="btn primary" id="sync-connect">Connect Google Drive</button>
+      </div>
+      <div class="stack" id="sync-on" hidden>
+        <p class="sync-status"><span class="dot" id="sync-dot"></span><span id="sync-text"></span></p>
+        <p class="hint" id="sync-account"></p>
+        <div class="row">
+          <button type="button" class="btn" id="sync-now">Sync now</button>
+          <button type="button" class="btn subtle" id="sync-disconnect">Disconnect</button>
+        </div>
+      </div>
+    </div>
 
     <div class="card stack">
       <h2>Backup &amp; restore</h2>
       <p class="hint">Encrypted backups can be restored into Keyfort on any computer.</p>
       <button type="button" class="btn" id="backup-export">Export encrypted backup</button>
       <button type="button" class="btn" id="backup-import">Restore from a backup file</button>
+      <button type="button" class="btn" id="export-qr">Export as QR codes</button>
       <button type="button" class="btn subtle" id="export-plain">Export as plain text (not encrypted)</button>
       <input type="file" id="backup-input" accept=".json,.txt,application/json,text/plain" hidden>
     </div>
@@ -282,6 +312,24 @@
         <button type="submit" class="btn primary" id="dialog-ok">OK</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="qr-dialog" aria-labelledby="qr-title">
+    <div class="stack">
+      <h2 id="qr-title"></h2>
+      <p class="hint" id="qr-hint"></p>
+      <img id="qr-image" alt="">
+      <div class="row qr-pager" id="qr-pager" hidden>
+        <button type="button" class="btn" id="qr-prev">Previous</button>
+        <span id="qr-page" class="hint"></span>
+        <button type="button" class="btn" id="qr-next">Next</button>
+      </div>
+      <div class="row end">
+        <button type="button" class="btn" id="qr-close">Close</button>
+        <button type="button" class="btn" id="qr-download-all" hidden>Download all</button>
+        <button type="button" class="btn primary" id="qr-download">Download PNG</button>
+      </div>
+    </div>
   </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>

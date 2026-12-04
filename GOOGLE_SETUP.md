@@ -1,0 +1,66 @@
+# Setting up Google sign-in for Drive sync
+
+Drive sync uses Chrome's built-in Google sign-in (`chrome.identity`). Google only lets an extension
+sign in once it has an **OAuth client ID** tied to its Web Store ID. Until you add one, "Connect Google
+Drive" shows "Google sign-in is not set up for this copy of Keyfort". Everything else keeps working.
+
+You do this once. It takes about 15 minutes.
+
+## 1. Find your extension ID
+
+Open the [Chrome Web Store developer dashboard](https://chrome.google.com/webstore/devconsole), click
+Keyfort, and copy the **Item ID** (32 letters, e.g. `abcdefghijklmnopabcdefghijklmnop`).
+
+## 2. Create a Google Cloud project and turn on the Drive API
+
+1. Go to <https://console.cloud.google.com/>, then use the project picker → **New project**. Name it "Keyfort".
+2. **APIs & Services → Library**, search for **Google Drive API**, and click **Enable**.
+
+## 3. Configure the consent screen (Google Auth Platform)
+
+1. **Google Auth Platform → Branding**: app name **Keyfort**, your support email, home page
+   `https://sahamali.dev` (or the listing URL), privacy policy URL (the hosted `PRIVACY.md`), and your
+   developer contact email. Leave the logo empty for now: adding one triggers a brand review.
+2. **Audience**: User type **External**. Click **Publish app** so it is **In production**. In
+   "Testing" mode only listed test users can sign in, and their sign-in expires after 7 days.
+3. **Data access → Add or remove scopes**: add `https://www.googleapis.com/auth/drive.appdata`
+   ("See, create, and delete its own configuration data in your Google Drive"). That's the only scope
+   Keyfort uses. It can't see any of the user's own Drive files.
+4. If the console says the app needs verification, submit it from **Verification Center**. Keyfort
+   doesn't use any restricted scope, so no paid security assessment is involved. Until Google approves
+   it, users may see a "Google hasn't verified this app" screen they can click through.
+
+## 4. Create the OAuth client
+
+1. **Google Auth Platform → Clients → Create client**.
+2. Application type: **Chrome Extension**. Name: "Keyfort". Item ID: the ID from step 1.
+3. Copy the **Client ID** (ends in `.apps.googleusercontent.com`).
+
+## 5. Put the client ID in the manifest
+
+In `extension/manifest.json`, replace the placeholder:
+
+```json
+"oauth2": {
+  "client_id": "123456789012-abc123.apps.googleusercontent.com",
+  "scopes": ["https://www.googleapis.com/auth/drive.appdata"]
+}
+```
+
+Then `npm run package` and upload the new zip.
+
+## Testing before you publish (unpacked)
+
+An unpacked copy gets a different extension ID, so Google rejects its sign-in. To give it the
+published ID:
+
+1. In the developer dashboard, open Keyfort → **Package** → **View public key**, and copy the key
+   (the long base64 text between the BEGIN/END lines, joined into one line).
+2. Add it to `extension/manifest.json` as a top-level `"key": "MIIBIjANBg…"` entry.
+3. Reload the unpacked extension. `chrome://extensions` should now show the same ID as the store.
+
+`npm run package` strips the `key` entry from the zip it builds, so you can leave it in while you work.
+Don't keep the published and the unpacked copy enabled at the same time, because they share an ID.
+
+Sign-in uses the Google account you're signed into Chrome with. It only works in Google Chrome
+(not Edge, Brave or other Chromium browsers, which don't implement `chrome.identity.getAuthToken`).

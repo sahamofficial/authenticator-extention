@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Keyfort - 2FA Authenticator",
   "short_name": "Keyfort",
-  "version": "1.0.0",
-  "description": "Encrypted two-factor (TOTP) code manager. Scan QR codes, import Google Authenticator exports. Works fully offline.",
+  "version": "1.1.0",
+  "description": "Encrypted two-factor (TOTP) code manager. Scan QR codes, import from Google Authenticator, sync via Google Drive.",
   "minimum_chrome_version": "116",
   "action": {
     "default_popup": "popup.html",
@@ -21,12 +21,26 @@
     "128": "icons/icon128.png"
   },
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
-  "permissions": ["storage", "alarms", "activeTab"],
+  "permissions": [
+    "storage",
+    "alarms",
+    "activeTab",
+    "identity"
+  ],
+  "oauth2": {
+    "client_id": "YOUR_CLIENT_ID.apps.googleusercontent.com",
+    "scopes": [
+      "https://www.googleapis.com/auth/drive.appdata"
+    ]
+  },
   "commands": {
     "_execute_action": {
-      "suggested_key": { "default": "Alt+Shift+K" },
+      "suggested_key": {
+        "default": "Alt+Shift+K"
+      },
       "description": "Open Keyfort"
     }
   },

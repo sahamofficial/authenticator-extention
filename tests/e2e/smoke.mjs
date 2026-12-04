@@ -32,28 +32,35 @@ const fixtures = {
   pageQr: await QRCode.toDataURL('otpauth://totp/GitHub:octocat?secret=JBSWY3DPEHPK3PXP&issuer=GitHub', { margin: 4, scale: 6 }),
   migrationQr: await QRCode.toDataURL(migration, { margin: 4, scale: 4 }),
 };
+await cp(join(HERE, '../fake-drive.js'), join(SITE, 'fake-drive.js'));
 await writeFile(join(SITE, 'fixtures.js'), `window.__fixtures = ${JSON.stringify(fixtures)};`);
 await writeFile(join(SITE, 'shim.js'), `(() => {
   const listeners = [];
   const fire = (changes, area) => setTimeout(() => listeners.forEach((l) => l(changes, area)), 0);
-  const area = (name) => { const data = {}; return {
+  const area = (name, data = {}) => { return {
     async get(keys) { const ks = keys == null ? Object.keys(data) : typeof keys === 'string' ? [keys] : Array.isArray(keys) ? keys : Object.keys(keys);
       const out = {}; for (const k of ks) if (k in data) out[k] = structuredClone(data[k]); return out; },
     async set(obj) { const c = {}; for (const [k, v] of Object.entries(obj)) { c[k] = { oldValue: data[k], newValue: structuredClone(v) }; data[k] = structuredClone(v); } fire(c, name); },
     async remove(keys) { const c = {}; for (const k of [].concat(keys)) if (k in data) { c[k] = { oldValue: data[k] }; delete data[k]; } if (Object.keys(c).length) fire(c, name); },
     async clear() { const c = {}; for (const k of Object.keys(data)) { c[k] = { oldValue: data[k] }; delete data[k]; } fire(c, name); },
   }; };
+  const preload = JSON.parse(sessionStorage.getItem('__preloadLocal') || '{}');
+  sessionStorage.removeItem('__preloadLocal');
   window.__alarms = {};
   window.chrome = {
-    storage: { local: area('local'), session: area('session'), onChanged: { addListener: (l) => listeners.push(l) } },
+    storage: { local: area('local', preload), session: area('session'), onChanged: { addListener: (l) => listeners.push(l) } },
     alarms: { create: async (n, o) => { window.__alarms[n] = o; }, clear: async (n) => { delete window.__alarms[n]; return true; } },
-    runtime: { getManifest: () => ({ version: '1.0.0' }), getURL: (p) => '/' + p },
+    runtime: { id: 'test', getManifest: () => ({ version: '1.0.0' }), getURL: (p) => '/' + p, sendMessage: async () => { throw new Error('no service worker'); } },
+    identity: { getAuthToken: async () => ({ token: 'test-token' }), removeCachedAuthToken: async () => {} },
     tabs: { create: (o) => { window.__opened = o.url; }, captureVisibleTab: async () => window.__capture },
   };
   window.close = () => { window.__closed = true; };
+  window.__downloads = [];
+  HTMLAnchorElement.prototype.click = function () { if (this.download) window.__downloads.push(this.download); };
 })();`);
 let html = await readFile(join(SITE, 'popup.html'), 'utf8');
 html = html.replace('<script src="vendor/jsQR.js"></script>', '<script src="shim.js"></script><script src="fixtures.js"></script><script src="vendor/jsQR.js"></script>');
+html = html.replace('<script type="module" src="popup.js"></script>', '<script type="module">import { createFakeDrive } from "./fake-drive.js"; window.__drive = createFakeDrive(); const realFetch = window.fetch; window.fetch = (u, i) => (String(u).includes(\'googleapis.com/\') ? window.__drive.fetch(u, i) : realFetch(u, i));</script><script type="module" src="popup.js"></script>');
 await writeFile(join(SITE, 'popup.html'), html);
 
 // ---------- server ----------
@@ -126,6 +133,13 @@ async function step(name, fn) {
 }
 const visible = (id) => `!document.getElementById('${id}').hidden`;
 const toastText = `document.getElementById('toast').textContent`;
+const decodeShownQr = `(async () => {
+  const img = document.getElementById('qr-image'); await img.decode();
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  return jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height)?.data || null;
+})()`;
+const submitDialog = `document.getElementById('dialog-form').requestSubmit()`;
 const rows = `[...document.querySelectorAll('#account-list .account')].map(li => ({name: li.querySelector('.name').textContent, code: li.querySelector('.code').textContent}))`;
 
 await send('Runtime.enable');
@@ -140,15 +154,17 @@ try {
     await shot('01-setup');
   });
 
-  await step('setup rejects short / mismatched passwords', async () => {
-    await ev(`document.getElementById('setup-password').value='short'; document.getElementById('setup-confirm').value='short'; document.getElementById('setup-form').requestSubmit()`);
-    if (!(await ev(`document.getElementById('setup-error').textContent.includes('8 characters')`))) throw new Error('no length error');
-    await ev(`document.getElementById('setup-password').value='password123'; document.getElementById('setup-confirm').value='password124'; document.getElementById('setup-form').requestSubmit()`);
+  await step('setup rejects short, non-numeric and mismatched PINs', async () => {
+    for (const bad of ['123', '12ab', '123456789']) {
+      await ev(`document.getElementById('setup-pin').value='${bad}'; document.getElementById('setup-confirm').value='${bad}'; document.getElementById('setup-form').requestSubmit()`);
+      if (!(await ev(`document.getElementById('setup-error').textContent === 'Use 4 to 8 digits'`))) throw new Error(`accepted ${bad}`);
+    }
+    await ev(`document.getElementById('setup-pin').value='1234'; document.getElementById('setup-confirm').value='1235'; document.getElementById('setup-form').requestSubmit()`);
     if (!(await ev(`document.getElementById('setup-error').textContent.includes("don't match")`))) throw new Error('no mismatch error');
   });
 
   await step('create vault', async () => {
-    await ev(`document.getElementById('setup-password').value='correct horse'; document.getElementById('setup-confirm').value='correct horse'; document.getElementById('setup-form').requestSubmit()`);
+    await ev(`document.getElementById('setup-pin').value='2580'; document.getElementById('setup-confirm').value='2580'; document.getElementById('setup-form').requestSubmit()`);
     await waitFor(visible('view-main'), 'main view');
     await waitFor(visible('empty'), 'empty state');
     const stored = await ev(`chrome.storage.local.get('vault').then(r => JSON.stringify(r.vault))`);
@@ -352,14 +368,74 @@ try {
     await waitFor(`${rows}.length === 3`, 'three rows');
   });
 
-  await step('lock, wrong password, unlock', async () => {
+  await step('account QR code decodes to its otpauth link and downloads as PNG', async () => {
+    await ev(`${card('GitHub')}.querySelector('.edit').click()`);
+    await waitFor(visible('view-edit'), 'edit view');
+    await ev(`document.getElementById('e-show-qr').click()`);
+    await waitFor(`document.getElementById('qr-dialog').open`, 'qr dialog');
+    const text = await ev(decodeShownQr);
+    if (!text?.startsWith('otpauth://totp/GitHub%3Awork-account?secret=JBSWY3DPEHPK3PXP')) throw new Error(`decoded: ${text}`);
+    await shot('12-account-qr');
+    await ev(`document.getElementById('qr-download').click()`);
+    await waitFor(`__downloads.includes('keyfort-qr-github.png')`, 'png download');
+    await ev(`document.getElementById('qr-close').click()`);
+    if (await ev(`document.getElementById('qr-dialog').open || document.getElementById('qr-image').hasAttribute('src')`)) throw new Error('qr not cleared');
+    await ev(`document.querySelector('#view-edit [data-back]').click()`);
+  });
+
+  await step('export all accounts as Google Authenticator QR codes', async () => {
+    await ev(`document.getElementById('btn-settings').click(); document.getElementById('export-qr').click()`);
+    await waitFor(`document.getElementById('dialog').open`, 'warning');
+    await ev(submitDialog);
+    await waitFor(`document.getElementById('qr-dialog').open`, 'qr dialog');
+    const text = await ev(decodeShownQr);
+    const parsed = await ev(`import('./lib/migration.js').then(m => m.parseMigrationUri(${JSON.stringify(text)}).accounts.map(a => a.issuer + '|' + a.label + '|' + a.secret).sort())`);
+    const expected = await ev(`import('./lib/vault.js').then(async v => (await v.loadAccounts(await v.getUnlockedKey())).map(a => a.issuer + '|' + a.label + '|' + a.secret).sort())`);
+    if (JSON.stringify(parsed) !== JSON.stringify(expected)) throw new Error(`${JSON.stringify(parsed)} vs ${JSON.stringify(expected)}`);
+    await shot('13-export-qr');
+    await ev(`document.getElementById('qr-download').click()`);
+    await waitFor(`__downloads.some(n => /^keyfort-transfer-\\d{4}-\\d{2}-\\d{2}\\.png$/.test(n))`, 'transfer png');
+    await ev(`document.getElementById('qr-close').click()`);
+  });
+
+  await step('Google Drive sync: connect, upload changes, disconnect and delete', async () => {
+    await waitFor(visible('sync-off'), 'sync off');
+    await ev(`window.__opened = null; document.getElementById('sync-connect').click()`);
+    if ((await ev('window.__opened')) !== '/popup.html?full=1#connect-drive') throw new Error('popup did not hand sign-in to a tab');
+    await ev(`document.body.classList.add('full'); document.getElementById('sync-connect').click()`);
+    await waitFor(`document.getElementById('sync-text').textContent.startsWith('Synced')`, 'synced status');
+    if ((await ev(`document.getElementById('sync-account').textContent`)) !== 'Google account: me@example.com') throw new Error('account not shown');
+    const body = await ev(`[...__drive.files.values()][0].body`);
+    if (!body.includes('"keyfort-sync"') || body.includes('JBSWY3DPEHPK3PXP')) throw new Error('drive file is not encrypted vault');
+    await ev(`document.getElementById('toast').classList.remove('show'); document.getElementById('sync-card').scrollIntoView({ block: 'center' })`);
+    await new Promise((r) => setTimeout(r, 300));
+    await shot('14-sync-settings');
+    // A change in the popup reaches Drive.
+    const before = await ev(`[...__drive.files.values()][0].body`);
+    await ev(`document.querySelector('#view-settings [data-back]').click()`);
+    await ev(`${card('Corp VPN')}.querySelector('.edit').click()`);
+    await ev(`document.getElementById('e-issuer').value = 'Corp VPN EU'; document.getElementById('edit-form').requestSubmit()`);
+    await waitFor(`[...__drive.files.values()][0].body !== ${JSON.stringify(before)}`, 'upload after edit');
+    // Disconnect and delete the copy in Drive.
+    await ev(`document.getElementById('btn-settings').click(); document.getElementById('sync-disconnect').click()`);
+    await waitFor(`document.getElementById('dialog').open`, 'confirm');
+    await ev(submitDialog);
+    await waitFor(`document.getElementById('dialog-title').textContent.includes('Delete the copy')`, 'delete question');
+    await ev(submitDialog);
+    await waitFor(`__drive.files.size === 0 && !document.getElementById('sync-off').hidden`, 'disconnected');
+    await ev(`document.body.classList.remove('full')`);
+    await ev(`document.querySelector('#view-settings [data-back]').click()`);
+  });
+
+  await step('lock, wrong PIN, unlock', async () => {
     await ev(`document.getElementById('btn-lock').click()`);
     await waitFor(visible('view-unlock'), 'unlock view');
     if (await ev(`chrome.storage.session.get('vaultKey').then(r => Boolean(r.vaultKey))`)) throw new Error('key still in session');
-    await ev(`document.getElementById('unlock-password').value = 'wrong horse'; document.getElementById('unlock-form').requestSubmit()`);
-    await waitFor(`document.getElementById('unlock-error').textContent === 'Wrong password'`, 'wrong password error');
+    if ((await ev(`document.getElementById('unlock-label').textContent`)) !== 'PIN') throw new Error('unlock asks for a password');
+    await ev(`document.getElementById('unlock-pin').value = '0000'; document.getElementById('unlock-form').requestSubmit()`);
+    await waitFor(`document.getElementById('unlock-error').textContent === 'Wrong PIN'`, 'wrong PIN error');
     await shot('07-unlock');
-    await ev(`document.getElementById('unlock-password').value = 'correct horse'; document.getElementById('unlock-form').requestSubmit()`);
+    await ev(`document.getElementById('unlock-pin').value = '2580'; document.getElementById('unlock-form').requestSubmit()`);
     await waitFor(`${rows}.length === 3`, 'rows after unlock');
   });
 
@@ -369,36 +445,80 @@ try {
     await waitFor(visible('view-setup'), 'setup after reload (fresh shim)');
   });
 
+  await step('restore from Google Drive on a new computer', async () => {
+    await ev(`(async () => {
+      const c = await import('./lib/crypto.js');
+      const accounts = [{ id: 'r1', type: 'totp', issuer: 'Restored', label: 'me', secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30, counter: 0 }];
+      const { envelope } = await c.sealWithPassword('97531', { accounts, deleted: {}, orderAt: 0 }, 1000);
+      __drive.files.set('f1', { name: 'keyfort-vault.json', body: JSON.stringify({ format: 'keyfort-sync', version: 1, envelope: { ...envelope, auth: 'pin' } }), modifiedTime: Date.now() });
+    })()`);
+    await ev(`window.__opened = null; document.getElementById('setup-drive').click()`);
+    if ((await ev('window.__opened')) !== '/popup.html?full=1#restore-drive') throw new Error('popup did not hand restore to a tab');
+    await ev(`document.body.classList.add('full'); document.getElementById('setup-drive').click()`);
+    await waitFor(`document.getElementById('dialog').open && document.getElementById('dialog-title').textContent === 'Restore from Google Drive'`, 'PIN dialog');
+    await ev(`document.querySelector('#dialog-inputs input').value = 'nope'; ${submitDialog}`);
+    await waitFor(`document.getElementById('dialog-error').textContent === 'Wrong PIN'`, 'wrong PIN');
+    if ((await ev(`document.querySelector('#dialog-inputs input').inputMode`)) !== 'numeric') throw new Error('PIN field without number keypad');
+    await ev(`document.querySelector('#dialog-inputs input').value = '97531'; ${submitDialog}`);
+    await waitFor(`${rows}.length === 1 && ${rows}[0].name === 'Restored · me'`, 'restored row');
+    if (!(await ev(`chrome.storage.local.get('sync').then(r => r.sync.enabled)`))) throw new Error('sync not on after restore');
+    await ev(`chrome.storage.local.clear(); document.body.classList.remove('full')`);
+  });
+
   await step('auto-lock expiry is honoured on open', async () => {
     await ev(`(async () => {
       const v = await import('./lib/vault.js');
-      await v.createVault('password123');
+      await v.createVault('1234');
       await chrome.storage.session.set({ lastActivity: Date.now() - 16 * 60000 });
       return v.getUnlockedKey();
     })().then(k => k === null)`).then((locked) => { if (!locked) throw new Error('expired session not locked'); });
   });
 
-  await step('backup round-trip and change password', async () => {
+  await step('backup round-trip and change PIN', async () => {
     const ok = await ev(`(async () => {
       const v = await import('./lib/vault.js');
       const accounts = [{ id: '1', type: 'totp', issuer: 'A', label: 'b', secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30, counter: 0 }];
       const backup = await v.createBackup('backup-pass', accounts);
       const back = await v.readBackup('backup-pass', JSON.parse(JSON.stringify(backup)));
       let wrong = false; try { await v.readBackup('nope', backup); } catch (e) { wrong = e.message === 'Wrong password'; }
-      const key = await v.changePassword('password123', 'new-password-1');
+      const key = await v.changePin('1234', '987654');
       await v.saveAccounts(key, accounts);
       await v.lock();
-      const { accounts: reopened } = await v.unlock('new-password-1');
-      let oldFails = false; try { await v.unlock('password123'); } catch { oldFails = true; }
+      const { accounts: reopened } = await v.unlock('987654');
+      let oldFails = false; try { await v.unlock('1234'); } catch { oldFails = true; }
       return back[0].secret === 'JBSWY3DPEHPK3PXP' && wrong && reopened.length === 1 && oldFails;
     })()`);
-    if (!ok) throw new Error('backup/password flow failed');
+    if (!ok) throw new Error('backup/PIN flow failed');
+  });
+
+  await step('a vault from 1.0 unlocks with its password once, then must get a PIN', async () => {
+    const legacy = await ev(`(async () => {
+      const c = await import('./lib/crypto.js');
+      const accounts = [{ id: 'l1', type: 'totp', issuer: 'Legacy', label: 'me', secret: 'JBSWY3DPEHPK3PXP', algorithm: 'SHA1', digits: 6, period: 30, counter: 0 }];
+      return JSON.stringify((await c.sealWithPassword('old password', { accounts }, 1000)).envelope);
+    })()`);
+    await ev(`sessionStorage.setItem('__preloadLocal', JSON.stringify({ vault: ${legacy}, settings: { manualOrder: true } }))`);
+    await send('Page.reload');
+    await waitFor(`${visible('view-unlock')} && document.getElementById('unlock-label').textContent === 'Password'`, 'password unlock for 1.0 vault');
+    await ev(`document.getElementById('unlock-pin').value = 'old password'; document.getElementById('unlock-form').requestSubmit()`);
+    await waitFor(`document.getElementById('dialog').open && document.getElementById('dialog-title').textContent === 'Choose a PIN'`, 'choose PIN dialog');
+    if (await ev(`!document.getElementById('dialog-cancel').hidden`)) throw new Error('PIN dialog can be cancelled');
+    await shot('15-choose-pin');
+    await ev(`{ const [a, b] = document.querySelectorAll('#dialog-inputs input'); a.value = '12'; b.value = '12'; } ${submitDialog}`);
+    await waitFor(`document.getElementById('dialog-error').textContent === 'Use 4 to 8 digits'`, 'PIN rule');
+    await ev(`{ const [a, b] = document.querySelectorAll('#dialog-inputs input'); a.value = '8642'; b.value = '8642'; } ${submitDialog}`);
+    await waitFor(`${rows}.length === 1 && ${rows}[0].name === 'Legacy · me'`, 'accounts after PIN set');
+    if (!(await ev(`chrome.storage.local.get('vault').then(r => r.vault.auth === 'pin')`))) throw new Error('vault not switched to PIN');
+    await ev(`document.getElementById('btn-lock').click()`);
+    await waitFor(`${visible('view-unlock')} && document.getElementById('unlock-label').textContent === 'PIN'`, 'PIN unlock after upgrade');
+    await ev(`document.getElementById('unlock-pin').value = '8642'; document.getElementById('unlock-form').requestSubmit()`);
+    await waitFor(`${rows}.length === 1`, 'unlocked with new PIN');
   });
 
   await step('full-tab mode: upload routes open a tab from popup', async () => {
     await send('Page.navigate', { url: `http://127.0.0.1:${PORT}/popup.html` });
     await waitFor(visible('view-setup'), 'setup');
-    await ev(`document.getElementById('setup-password').value='correct horse'; document.getElementById('setup-confirm').value='correct horse'; document.getElementById('setup-form').requestSubmit()`);
+    await ev(`document.getElementById('setup-pin').value='2580'; document.getElementById('setup-confirm').value='2580'; document.getElementById('setup-form').requestSubmit()`);
     await waitFor(visible('view-main'), 'main');
     await ev(`document.getElementById('btn-add').click(); document.getElementById('scan-image').click()`);
     if ((await ev('window.__opened')) !== '/popup.html?full=1#scan' || !(await ev('window.__closed'))) throw new Error('did not open full page');
