@@ -36,7 +36,9 @@ async function forgetToken() {
 }
 
 async function webSignIn(interactive) {
-  if (!chrome.identity?.launchWebAuthFlow) throw new AuthError('This browser does not support Google sign-in for extensions.');
+  if (!chrome.identity?.launchWebAuthFlow) {
+    throw new AuthError("This browser doesn't let extensions sign in to Google (Brave, for example, leaves this out). Use Google Chrome or Microsoft Edge for Drive sync.");
+  }
   const clientId = chrome.runtime.getManifest().oauth2?.client_id;
   if (!clientId || clientId.startsWith('YOUR_CLIENT_ID')) throw new AuthError(friendlyAuthError('client_id'));
   const state = crypto.randomUUID();

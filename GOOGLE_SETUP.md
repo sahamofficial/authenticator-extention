@@ -76,5 +76,6 @@ Don't keep the published and the unpacked copy enabled at the same time, because
 
 Google's access tokens last an hour. Keyfort keeps them only in memory and renews them silently in the
 background. If Google needs the user again (for example, they signed out of Google), sync pauses and
-Keyfort shows a "Sign in" button. This works in Chrome and in other Chromium browsers that install from
-the Chrome Web Store, such as Edge and Brave.
+Keyfort shows a "Sign in" button. This works in Chrome and Microsoft Edge. Brave (and some other
+Chromium browsers) don't give extensions the `chrome.identity` API, so Drive sync can't sign in there;
+everything else in Keyfort still works.
